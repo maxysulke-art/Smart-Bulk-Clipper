@@ -57,7 +57,7 @@ class BatchForegroundService : Service() {
                         BatchStateRepository.update(current.copy(message = "Batch failed: ${e.message}", isRunning = false))
                     } finally {
                         stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf(startId)
+                        stopSelf()
                     }
                 }
             }
