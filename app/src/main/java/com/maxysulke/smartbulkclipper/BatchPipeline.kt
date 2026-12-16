@@ -74,9 +74,9 @@ internal fun buildRenderCommand(
         else -> error("Unsupported render encoder: $encoder")
     }
     val filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
-    return "-y -ss $start -i '\${sourcePath.replace("'", "'\\\\''")}' -t $duration " +
+    return "-y -ss $start -i '${sourcePath.replace("'", "'\\''")}' -t $duration " +
         "-vf $filter -pix_fmt yuv420p $videoArgs $audioArgs -movflags +faststart " +
-        "'\${outputPath.replace("'", "'\\\\''")}'"
+        "'${outputPath.replace("'", "'\\''")}'"
 }
 
 private fun isEncoderUnavailable(logs: String): Boolean {
@@ -344,7 +344,7 @@ class BatchPipeline(private val context: Context) {
                 delay(30_000L)
                 val elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000L
                 val quiet = (SystemClock.elapsedRealtime() - lastActivity.lastProgressTimestampMs) / 1000L
-                log.add("FFmpeg still executing: elapsed=\${elapsed}s, since last callback/log=\${quiet}s, outputExists=\${output.exists()}, outputBytes=\${output.length()}")
+                log.add("FFmpeg still executing: elapsed=${elapsed}s, since last callback/log=${quiet}s, outputExists=${output.exists()}, outputBytes=${output.length()}")
             }
         }
         val encoders = listOf("libopenh264", "h264_mediacodec", "mpeg4")
@@ -354,7 +354,7 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 output.delete()
                 val command = buildRenderCommand(source.absolutePath, output.absolutePath, start, duration, audio, encoder)
-                log.add("FFmpeg render attempt \${index + 1}/\${encoders.size}; encoder=\$encoder")
+                log.add("FFmpeg render attempt ${index + 1}/${encoders.size}; encoder=\$encoder")
                 log.add("FFmpeg command: \$command")
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(
                     message = if (index == 0) "Rendering…" else "Retrying render with \$encoder…",
@@ -370,7 +370,7 @@ class BatchPipeline(private val context: Context) {
                         },
                         { stats ->
                             lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
-                            log.add("FFmpeg stats: time=\${stats.time}, size=\${stats.size}, bitrate=\${stats.bitrate}, speed=\${stats.speed}")
+                            log.add("FFmpeg stats: time=${stats.time}, size=${stats.size}, bitrate=${stats.bitrate}, speed=${stats.speed}")
                         }
                     )
                     sessionId = created.sessionId
@@ -378,14 +378,14 @@ class BatchPipeline(private val context: Context) {
                     continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
                 }
                 completedNormally = true
-                log.add("FFmpeg encoder=\$encoder return code: \${session.returnCode}")
+                log.add("FFmpeg encoder=\$encoder return code: ${session.returnCode}")
                 val sessionLogs = session.allLogsAsString.orEmpty()
                 log.add(sessionLogs)
                 if (ReturnCode.isSuccess(session.returnCode) && output.isFile && output.length() > 0L) {
                     return@coroutineScope
                 }
                 output.delete()
-                val failure = "encoder=\$encoder, returnCode=\${session.returnCode}, logs=\$sessionLogs"
+                val failure = "encoder=\$encoder, returnCode=${session.returnCode}, logs=\$sessionLogs"
                 lastFailure = failure
                 log.add("Render attempt failed: \$failure")
                 if (!isEncoderUnavailable(sessionLogs)) {
@@ -394,7 +394,7 @@ class BatchPipeline(private val context: Context) {
                 log.add("Encoder \$encoder is unavailable on this FFmpeg build/device; trying the next compatible encoder.")
                 completedNormally = false
             }
-            error("No compatible video encoder could render this clip. Last failure: \${lastFailure.orEmpty()}")
+            error("No compatible video encoder could render this clip. Last failure: ${lastFailure.orEmpty()}")
         } catch (e: Exception) {
             log.add(e.toString())
             log.add(e.stackTraceToString())
