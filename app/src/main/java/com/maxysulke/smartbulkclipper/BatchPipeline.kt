@@ -86,6 +86,8 @@ class BatchPipeline(private val context: Context) {
                     require(source.isFile && source.length() > 0L) { "Downloader produced no source for $id" }
                     sourceMap[id] = source
                     BatchStateRepository.update(BatchUiState("Downloaded ${index + 1}/${batch.uniqueVideoIds.size}", rendered.size, batch.clips.size, isRunning = true))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     activeLog.add(e.message)
                     throw IllegalStateException("Download failed for $id: ${e.message}", e)
@@ -101,6 +103,8 @@ class BatchPipeline(private val context: Context) {
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     rendered += output
                     BatchStateRepository.update(BatchUiState("Rendered ${rendered.size} / ${batch.clips.size}", rendered.size, batch.clips.size, isRunning = true))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     activeLog.add(e.message)
                     throw IllegalStateException("Render failed for input line ${clip.lineNumber}: ${e.message}", e)
