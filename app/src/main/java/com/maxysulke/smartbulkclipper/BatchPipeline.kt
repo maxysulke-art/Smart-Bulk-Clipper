@@ -55,6 +55,8 @@ private class ProgressHeartbeat {
     @Volatile var lastProgressTimestampMs: Long = SystemClock.elapsedRealtime()
 }
 
+private class DownloadStartupStallException(message: String) : IllegalStateException(message)
+
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
     @Volatile private var activeDownloadProcessId: String? = null
@@ -74,7 +76,9 @@ class BatchPipeline(private val context: Context) {
         var activeLog = TailLog()
         BatchStateRepository.update(BatchUiState("Starting service...", 0, batch.clips.size, isRunning = true))
         try {
-            BatchStateRepository.update(BatchUiState("Initializing downloader (1st run may take ~10s)...", 0, batch.clips.size, isRunning = true))
+            BatchStateRepository.update(BatchUiState("Initializing engine — preparing yt-dlp and bundled Python runtime…", 0, batch.clips.size, isRunning = true))
+            activeLog.add("Stage: initializing engine; first launch extracts the bundled Python runtime.")
+            val initStartedAt = SystemClock.elapsedRealtime()
             // Native/Python extraction can block on first launch. Bound it and make failures visible.
             try {
                 withContext(Dispatchers.IO) {
@@ -85,18 +89,25 @@ class BatchPipeline(private val context: Context) {
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 throw IllegalStateException("Downloader initialization timed out after 120s", e)
             }
+            activeLog.add("Engine initialized in ${(SystemClock.elapsedRealtime() - initStartedAt) / 1000}s.")
             val sourceMap = mutableMapOf<String, File>()
             batch.uniqueVideoIds.forEachIndexed { index, id ->
-                BatchStateRepository.update(BatchUiState("Downloading ${index + 1}/${batch.uniqueVideoIds.size}...", rendered.size, batch.clips.size, isRunning = true))
+                BatchStateRepository.update(BatchUiState("Resolving stream ${index + 1}/${batch.uniqueVideoIds.size}…", rendered.size, batch.clips.size, isRunning = true))
+                activeLog.add("Stage: fetching metadata/formats for video $id.")
                 ensureNotCancelled()
                 activeLog = TailLog()
                 try {
-                    val source = kotlinx.coroutines.withTimeout(60 * 60 * 1000L) {
-                        downloadWithWatchdog(id, sources, activeLog)
-                    }
+                    val source = downloadWithWatchdog(id, sources, activeLog)
                     sourceMap[id] = source
                     BatchStateRepository.update(BatchUiState("Downloaded ${index + 1}/${batch.uniqueVideoIds.size}", rendered.size, batch.clips.size, isRunning = true))
+                } catch (e: DownloadStartupStallException) {
+                    YoutubeDL.destroyProcessById(processId)
+                    throw e
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    YoutubeDL.destroyProcessById(processId)
+                    throw IllegalStateException("yt-dlp attempt timed out after 15 minutes; last output: ${capturedOutput.lastOrNull().orEmpty()}", e)
                 } catch (e: CancellationException) {
+                    YoutubeDL.destroyProcessById(processId)
                     throw e
                 } catch (e: Exception) {
                     activeLog.add(e.message)
@@ -108,7 +119,8 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 activeLog = TailLog()
                 val output = File(renders, "clip_${index + 1}.mp4")
-                BatchStateRepository.update(BatchUiState("Rendering ${index + 1}/${batch.clips.size}...", rendered.size, batch.clips.size, isRunning = true))
+                BatchStateRepository.update(BatchUiState("Rendering ${index + 1}/${batch.clips.size}…", rendered.size, batch.clips.size, isRunning = true))
+                activeLog.add("Stage: rendering clip ${index + 1}/${batch.clips.size}.")
                 try {
                     kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, activeLog) }
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
@@ -125,6 +137,8 @@ class BatchPipeline(private val context: Context) {
             require(rendered.isNotEmpty()) { "No clips rendered" }
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val zip = File(root, "Smart_Batch_$stamp.zip")
+            BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Zipping ${rendered.size} clips…", isRunning = true))
+            activeLog.add("Stage: zipping ${rendered.size} rendered clips.")
             BatchExporter.createZip(rendered, zip)
             val path = BatchExporter.publish(context, zip, zip.name)
             BatchStateRepository.update(BatchUiState("Export verified", rendered.size, batch.clips.size, exportPath = path, isRunning = false))
@@ -175,6 +189,10 @@ class BatchPipeline(private val context: Context) {
                 val args = listOf(
                     "--no-playlist",
                     "--newline",
+                    "--socket-timeout", "20",
+                    "--retries", "2",
+                    "--extractor-retries", "2",
+                    "--fragment-retries", "2",
                     "--concurrent-fragments", "4",
                     "-f", format,
                     "--merge-output-format", "mp4",
@@ -184,6 +202,10 @@ class BatchPipeline(private val context: Context) {
                 val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id").apply {
                     addOption("--no-playlist")
                     addOption("--newline")
+                    addOption("--socket-timeout", "20")
+                    addOption("--retries", "2")
+                    addOption("--extractor-retries", "2")
+                    addOption("--fragment-retries", "2")
                     addOption("--concurrent-fragments", "4")
                     addOption("-f", format)
                     addOption("--merge-output-format", "mp4")
@@ -197,6 +219,16 @@ class BatchPipeline(private val context: Context) {
                 val capturedOutput = java.util.Collections.synchronizedList(mutableListOf<String>())
                 val startedAt = SystemClock.elapsedRealtime()
                 val activity = ProgressHeartbeat()
+                val startupWatchdog = launch {
+                    delay(60_000L)
+                    val outputBytes = attemptDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    if (capturedOutput.isEmpty() && outputBytes == 0L) {
+                        val detail = "yt-dlp startup stalled: no output lines or file bytes after 60s; socket timeout is 20s."
+                        log.add(detail)
+                        YoutubeDL.destroyProcessById(processId)
+                        throw DownloadStartupStallException(detail)
+                    }
+                }
                 val executionHeartbeat = launch {
                     while (true) {
                         delay(30_000L)
@@ -208,14 +240,19 @@ class BatchPipeline(private val context: Context) {
                 }
                 try {
                     val response = withContext(Dispatchers.IO) {
+                        runInterruptible(Dispatchers.IO) {
                         YoutubeDL.execute(request, processId, false) { progress, _, line ->
                             activity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
                             if (!line.isNullOrBlank()) {
                                 capturedOutput.add(line)
                                 log.add("yt-dlp: $line")
+                                if (line.contains("[download]", ignoreCase = true) || line.contains("Destination:", ignoreCase = true)) {
+                                    BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Downloading video…", isRunning = true))
+                                }
                             } else if (progress != null) {
                                 log.add("yt-dlp progress callback received")
                             }
+                        }
                         }
                     }
                     log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
@@ -242,6 +279,7 @@ class BatchPipeline(private val context: Context) {
                     log.add(e.stackTraceToString())
                     diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, stdout=${capturedOutput.joinToString("\n")}, stderr/exception=${e.message}, exception=$e"
                 } finally {
+                    startupWatchdog.cancel()
                     executionHeartbeat.cancel()
                 }
             }
