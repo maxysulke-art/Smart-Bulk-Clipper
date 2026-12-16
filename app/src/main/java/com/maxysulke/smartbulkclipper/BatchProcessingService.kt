@@ -46,7 +46,7 @@ class BatchProcessingService : Service() {
             }
             ACTION_START, null -> {
                 // Ignore duplicate starts before touching the notification or active job.
-                if (batchJob?.isActive == true || BatchStateRepository.state.value.isRunning) return START_NOT_STICKY
+                if (batchJob?.isActive == true) return START_NOT_STICKY
                 startForeground(NOTIFICATION_ID, buildNotification("Starting batch"))
                 acquireWakeLock()
                 val input = intent?.getStringExtra(EXTRA_INPUT).orEmpty()
