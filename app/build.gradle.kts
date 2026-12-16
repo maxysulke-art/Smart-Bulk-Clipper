@@ -16,6 +16,6 @@ dependencies {
  implementation("androidx.compose.material:material-icons-extended:1.7.6")
  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
  implementation("com.github.android-development-tools:youtubedl-android-maintained:master-SNAPSHOT")
- implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1")
+ implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
  testImplementation("junit:junit:4.13.2")
 }
