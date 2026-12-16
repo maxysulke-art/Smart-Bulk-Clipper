@@ -59,6 +59,8 @@ jobs:
        grep -qx 'lib/arm64-v8a/libpython.so' apk-contents.txt
        grep -qx 'lib/arm64-v8a/libpython.zip.so' apk-contents.txt
        grep -qx 'lib/arm64-v8a/libqjs.so' apk-contents.txt
+       grep -qx 'lib/arm64-v8a/libffmpeg.so' apk-contents.txt
+       grep -qx 'lib/arm64-v8a/libffmpeg.zip.so' apk-contents.txt
        SO_COUNT=$(grep -Ec '^lib/arm64-v8a/[^/]+\.so$' apk-contents.txt)
        test "$SO_COUNT" -ge 4
        echo "APK_BYTES=$(stat -c%s "$APK")"
