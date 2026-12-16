@@ -82,7 +82,7 @@ class BatchPipeline(private val context: Context) {
                 activeLog = TailLog()
                 val source = File(sources, "$id.mp4")
                 try {
-                    downloadWithWatchdog(id, source, activeLog)
+                    kotlinx.coroutines.withTimeout(20 * 60 * 1000L) { downloadWithWatchdog(id, source, activeLog) }
                     require(source.isFile && source.length() > 0L) { "Downloader produced no source for $id" }
                     sourceMap[id] = source
                     BatchStateRepository.update(BatchUiState("Downloaded ${index + 1}/${batch.uniqueVideoIds.size}", rendered.size, batch.clips.size, isRunning = true))
@@ -97,7 +97,7 @@ class BatchPipeline(private val context: Context) {
                 activeLog = TailLog()
                 val output = File(renders, "clip_${index + 1}.mp4")
                 try {
-                    renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, activeLog)
+                    kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, activeLog) }
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     rendered += output
                     BatchStateRepository.update(BatchUiState("Rendered ${rendered.size} / ${batch.clips.size}", rendered.size, batch.clips.size, isRunning = true))
@@ -155,7 +155,6 @@ class BatchPipeline(private val context: Context) {
             val response = withContext(Dispatchers.IO) {
                 YoutubeDL.execute(request, processId, false) { _, _, line ->
                     heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
-                    log.add(line)
                 }
             }
             log.add(response.err)
