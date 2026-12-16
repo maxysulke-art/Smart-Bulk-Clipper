@@ -196,12 +196,15 @@ class BatchPipeline(private val context: Context) {
                 log.add("URL: https://www.youtube.com/watch?v=$id")
                 log.add("Request args: ${args.joinToString(" ")}")
                 log.add("Resolved output directory: ${attemptDir.absolutePath}")
+                val capturedStdout = mutableListOf<String>()
                 try {
                     val response = withContext(Dispatchers.IO) {
-                        YoutubeDL.execute(request, processId, false) { _, _, _ ->
+                        YoutubeDL.execute(request, processId, false) { _, _, line ->
                             heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                            if (line.isNotBlank()) capturedStdout += line
                         }
                     }
+                    log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
                     log.add("yt-dlp exit code: ${response.exitCode}")
                     log.add("response.out:\n${response.out}")
                     log.add("response.stderr:\n${response.err}")
@@ -217,9 +220,13 @@ class BatchPipeline(private val context: Context) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
+                    log.add("Captured stdout before exception:\n${capturedStdout.joinToString("\n")}")
+                    // YoutubeDL throws YoutubeDLException(stderr) for non-zero exits before returning a response.
+                    log.add("yt-dlp stderr / exception message:\n${e.message}")
                     log.add("Attempt ${index + 1} exception: $e")
                     log.add(e.stackTraceToString())
-                    diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, exception=$e"
+                    diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, stdout=${capturedStdout.joinToString("\n")}, stderr/exception=${e.message}, exception=$e"
                 }
             }
             val details = diagnostics.joinToString("\n---\n")
