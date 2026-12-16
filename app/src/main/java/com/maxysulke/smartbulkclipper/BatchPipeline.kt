@@ -128,6 +128,17 @@ class BatchPipeline(private val context: Context) {
             BatchExporter.createZip(rendered, zip)
             val path = BatchExporter.publish(context, zip, zip.name)
             BatchStateRepository.update(BatchUiState("Export verified", rendered.size, batch.clips.size, exportPath = path, isRunning = false))
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            activeLog.add("Batch operation timed out: ${e.message}")
+            activeLog.add(e.stackTraceToString())
+            BatchStateRepository.update(BatchUiState(
+                "Failed — operation timed out; tap Error Log",
+                rendered.size,
+                batch.clips.size,
+                errors = activeLog.snapshot(),
+                isRunning = false
+            ))
+            throw IllegalStateException("Batch timed out. Check Error Log for downloader/renderer diagnostics.", e)
         } catch (e: CancellationException) {
             BatchStateRepository.update(BatchUiState("Batch cancelled", rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
             throw e
