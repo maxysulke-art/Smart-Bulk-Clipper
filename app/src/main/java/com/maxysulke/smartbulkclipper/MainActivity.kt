@@ -67,7 +67,7 @@ class MainActivity:ComponentActivity(){
          ContextCompat.startForegroundService(this@MainActivity,service)
         } catch(e:Exception) {
          val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
-         BatchStateRepository.update(BatchUiState("Failed — tap Error Log",0,b.clips.size,trace,false))
+         BatchStateRepository.update(BatchUiState("Failed — tap Error Log",0,b.clips.size,errors=trace,isRunning=false))
         }
        },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=!status.isRunning&&input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
        OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
