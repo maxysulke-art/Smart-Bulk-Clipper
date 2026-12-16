@@ -35,10 +35,10 @@ class MainActivity:ComponentActivity(){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
       Text("BATCH PASTE",color=Color.White);Text("One clip per line · timestamps · audio mode",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
       OutlinedTextField(input,{input=it},Modifier.fillMaxWidth().heightIn(min=145.dp),placeholder={Text("https://youtu.be/VIDEO_ID 00:12-00:18 MUTE\nhttps://youtube.com/shorts/VIDEO_ID 01:02-01:08 KEEP")},minLines=5,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=tint,unfocusedBorderColor=Color.Gray))
-      Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-       Button(onClick={val cm=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;input=cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()},colors=ButtonDefaults.buttonColors(containerColor=tint)){Icon(Icons.Default.ContentPaste,null);Text("Paste")}
-       OutlinedButton(onClick={input="";preview=null;error=""}){Icon(Icons.Default.Delete,null);Text("Clear")}
-       OutlinedButton(onClick={try{preview=BatchParser.parse(input);error=""}catch(e:Exception){error=e.message.orEmpty()}}){Icon(Icons.Default.Visibility,null);Text("Preview",maxLines=1,softWrap=false)}
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+       Button(onClick={val cm=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;input=cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp),colors=ButtonDefaults.buttonColors(containerColor=tint)){Icon(Icons.Default.ContentPaste,null,modifier=Modifier.size(16.dp));Text("Paste",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(onClick={input="";preview=null;error=""},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Delete,null,modifier=Modifier.size(16.dp));Text("Clear",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(onClick={try{preview=BatchParser.parse(input);error=""}catch(e:Exception){error=e.message.orEmpty()}},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Visibility,null,modifier=Modifier.size(16.dp));Text("Preview",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
       }
      }
     }
