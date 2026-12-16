@@ -47,7 +47,7 @@ class BatchPipeline(private val context:Context){
     rendered+=out;state.value=BatchStatus("Rendered ${rendered.size} / ${batch.clips.size}",rendered.size,batch.clips.size,log.takeLast(30))
    }
    require(rendered.isNotEmpty()){"No clips rendered"}
-   val stamp=SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date());val zip=File(root,"TJR_Batch_$stamp.zip")
+   val stamp=SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date());val zip=File(root,"Smart_Batch_$stamp.zip")
    BatchExporter.createZip(rendered,zip);val path=BatchExporter.publish(context,zip,zip.name)
    state.value=BatchStatus("Export verified",rendered.size,batch.clips.size,log.takeLast(30),path)
   }catch(e:Exception){
