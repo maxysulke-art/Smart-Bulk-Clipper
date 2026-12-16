@@ -1,0 +1,100 @@
+package com.maxysulke.smartbulkclipper
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+class BatchProcessingService : Service() {
+    private val serviceJob = SupervisorJob()
+    private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
+    private var batchJob: Job? = null
+    private lateinit var pipeline: BatchPipeline
+
+    override fun onCreate() {
+        super.onCreate()
+        pipeline = BatchPipeline(applicationContext)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Batch processing", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CANCEL -> {
+                pipeline.cancel()
+                batchJob?.cancel(CancellationException("Cancelled by user"))
+                BatchStateRepository.update(BatchUiState("Cancelling batch…", isRunning = true))
+                if (batchJob?.isActive != true) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_START, null -> {
+                startForeground(NOTIFICATION_ID, buildNotification("Preparing batch"))
+                if (batchJob?.isActive == true) return START_NOT_STICKY
+                val input = intent?.getStringExtra(EXTRA_INPUT).orEmpty()
+                batchJob = serviceScope.launch {
+                    try {
+                        val parsed = BatchParser.parse(input)
+                        pipeline.run(parsed)
+                    } catch (e: CancellationException) {
+                        val current = BatchStateRepository.state.value
+                        BatchStateRepository.update(current.copy(message = "Batch cancelled", isRunning = false))
+                    } catch (e: Exception) {
+                        val current = BatchStateRepository.state.value
+                        BatchStateRepository.update(current.copy(message = "Batch failed: ${e.message}", isRunning = false))
+                    } finally {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun buildNotification(message: String) = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle("Smart Bulk Clipper")
+        .setContentText(message)
+        .setOngoing(true)
+        .addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            "Cancel",
+            PendingIntent.getService(
+                this,
+                13,
+                Intent(this, BatchProcessingService::class.java).setAction(ACTION_CANCEL),
+                PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+            )
+        )
+        .build()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        batchJob?.cancel()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.maxysulke.smartbulkclipper.action.START"
+        const val ACTION_CANCEL = "com.maxysulke.smartbulkclipper.action.CANCEL"
+        const val EXTRA_INPUT = "batch_input"
+        private const val CHANNEL_ID = "smart_batch_processing"
+        private const val NOTIFICATION_ID = 12
+    }
+}
