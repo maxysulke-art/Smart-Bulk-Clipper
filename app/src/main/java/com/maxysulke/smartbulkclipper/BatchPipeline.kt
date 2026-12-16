@@ -21,6 +21,7 @@ import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 data class BatchUiState(
@@ -55,7 +56,7 @@ private class ProgressHeartbeat {
     @Volatile var lastProgressTimestampMs: Long = SystemClock.elapsedRealtime()
 }
 
-private class DownloadStartupStallException(message: String) : IllegalStateException(message)
+private class DownloadStartupStallException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
@@ -219,14 +220,15 @@ class BatchPipeline(private val context: Context) {
                 val capturedOutput = java.util.Collections.synchronizedList(mutableListOf<String>())
                 val startedAt = SystemClock.elapsedRealtime()
                 val activity = ProgressHeartbeat()
+                val startupStalled = AtomicBoolean(false)
                 val startupWatchdog = launch {
                     delay(60_000L)
                     val outputBytes = attemptDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                     if (capturedOutput.isEmpty() && outputBytes == 0L) {
                         val detail = "yt-dlp startup stalled: no output lines or file bytes after 60s; socket timeout is 20s."
                         log.add(detail)
+                        startupStalled.set(true)
                         YoutubeDL.destroyProcessById(processId)
-                        throw DownloadStartupStallException(detail)
                     }
                 }
                 val executionHeartbeat = launch {
@@ -239,9 +241,9 @@ class BatchPipeline(private val context: Context) {
                     }
                 }
                 try {
-                    val response = withContext(Dispatchers.IO) {
+                    val response = kotlinx.coroutines.withTimeout(15 * 60 * 1000L) {
                         runInterruptible(Dispatchers.IO) {
-                        YoutubeDL.execute(request, processId, false) { progress, _, line ->
+                        YoutubeDL.execute(request, processId, true) { progress, _, line ->
                             activity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
                             if (!line.isNullOrBlank()) {
                                 capturedOutput.add(line)
@@ -255,6 +257,7 @@ class BatchPipeline(private val context: Context) {
                         }
                         }
                     }
+                    if (startupStalled.get()) throw DownloadStartupStallException("yt-dlp startup stalled: no output lines or file bytes after 60s; socket timeout is 20s.")
                     log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
                     log.add("yt-dlp exit code: ${response.exitCode}")
                     log.add("response.out:\n${response.out}")
@@ -272,6 +275,7 @@ class BatchPipeline(private val context: Context) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (startupStalled.get()) throw DownloadStartupStallException("yt-dlp startup stalled: no output lines or file bytes after 60s; socket timeout is 20s.", e)
                     log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
                     log.add("Captured yt-dlp output before exception:\n${capturedOutput.joinToString("\n")}")
                     log.add("yt-dlp stderr / exception message:\n${e.message}")
