@@ -29,7 +29,7 @@ class MainActivity:ComponentActivity(){
   var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
   val status by BatchStateRepository.state.collectAsState();val tint=accents[accent]
   MaterialTheme(colorScheme=darkColorScheme(primary=tint,background=Color(0xFF090B10),surface=Color(0xFF141824))){
-   Column(Modifier.fillMaxSize().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+   Column(Modifier.fillMaxSize().statusBarsPadding().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("SMART BULK",style=MaterialTheme.typography.headlineSmall,color=Color.White);Text("CLIPPER / CREATOR TOOLS",color=tint,style=MaterialTheme.typography.labelSmall)};Icon(Icons.Default.Movie,contentDescription=null,modifier=Modifier.size(34.dp),tint=tint)}
     Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth().border(1.dp,Color.White.copy(alpha=.12f),RoundedCornerShape(24.dp))){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -38,7 +38,7 @@ class MainActivity:ComponentActivity(){
       Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
        Button(onClick={val cm=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;input=cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()},colors=ButtonDefaults.buttonColors(containerColor=tint)){Icon(Icons.Default.ContentPaste,null);Text("Paste")}
        OutlinedButton(onClick={input="";preview=null;error=""}){Icon(Icons.Default.Delete,null);Text("Clear")}
-       OutlinedButton(onClick={try{preview=BatchParser.parse(input);error=""}catch(e:Exception){error=e.message.orEmpty()}}){Icon(Icons.Default.Visibility,null);Text("Preview")}
+       OutlinedButton(onClick={try{preview=BatchParser.parse(input);error=""}catch(e:Exception){error=e.message.orEmpty()}}){Icon(Icons.Default.Visibility,null);Text("Preview",maxLines=1,softWrap=false)}
       }
      }
     }
@@ -58,12 +58,18 @@ class MainActivity:ComponentActivity(){
       Text("Rendered ${status.rendered} / ${status.total}",color=Color.LightGray)
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
-        val b=preview?:try{BatchParser.parse(input)}catch(e:Exception){error=e.message.orEmpty();return@Button}
-        val service=Intent(this@MainActivity,BatchProcessingService::class.java)
-         .setAction(BatchProcessingService.ACTION_START)
-         .putExtra(BatchProcessingService.EXTRA_INPUT,input)
-        ContextCompat.startForegroundService(this@MainActivity,service)
-       },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=preview!=null||input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
+        val b=try{BatchParser.parse(input)}catch(e:Exception){error=e.message.orEmpty();return@Button}
+        BatchStateRepository.update(BatchUiState("Starting service...",0,b.clips.size,isRunning=true))
+        try {
+         val service=Intent(this@MainActivity,BatchProcessingService::class.java)
+          .setAction(BatchProcessingService.ACTION_START)
+          .putExtra(BatchProcessingService.EXTRA_INPUT,input)
+         ContextCompat.startForegroundService(this@MainActivity,service)
+        } catch(e:Exception) {
+         val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
+         BatchStateRepository.update(BatchUiState("Failed — tap Error Log",0,b.clips.size,trace,false))
+        }
+       },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=!status.isRunning&&input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
        OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
