@@ -104,6 +104,9 @@ internal fun buildDownloadAttempts(): List<DownloadAttempt> = listOf(
     DownloadAttempt("b")
 )
 
+internal fun supportsLatestYtDlpRuntime(major: Int, minor: Int): Boolean =
+    major > 3 || (major == 3 && minor >= 11)
+
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
     @Volatile private var activeDownloadProcessId: String? = null
@@ -239,7 +242,7 @@ class BatchPipeline(private val context: Context) {
             val major = python.groupValues[1].toInt()
             val minor = python.groupValues[2].toInt()
             log.add("Embedded yt-dlp Python runtime: $major.$minor")
-            if (major < 3 || (major == 3 && minor < 11)) {
+            if (!supportsLatestYtDlpRuntime(major, minor)) {
                 log.add("yt-dlp stable update skipped: releases from 2026.10.26 require Python 3.11+, while this app bundles Python $major.$minor. Updating would make the downloader incompatible.")
                 preferences.edit().putLong("last_compatibility_check_ms", now).apply()
                 return
@@ -273,20 +276,11 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 val attemptDir = File(outputDir, "attempt_${index + 1}").apply { mkdirs() }
                 val outputTemplate = File(attemptDir, "%(id)s.%(ext)s").absolutePath
-                val args = listOf(
-                    "--no-playlist",
-                    "--newline",
-                    "--socket-timeout", "20",
-                    "--retries", "2",
-                    "--extractor-retries", "2",
-                    "--fragment-retries", "2",
-                    "--concurrent-fragments", "4",
-                    *if (attempt.extractorArgs != null) listOf("--extractor-args", attempt.extractorArgs).toTypedArray() else emptyArray(),
-                    "-f", format,
-                    "--merge-output-format", "mp4",
-                    "--print", "after_move:filepath",
-                    "-o", outputTemplate
-                )
+                val args = buildList {
+                    addAll(listOf("--no-playlist", "--newline", "--socket-timeout", "20", "--retries", "2", "--extractor-retries", "2", "--fragment-retries", "2", "--concurrent-fragments", "4"))
+                    attempt.extractorArgs?.let { addAll(listOf("--extractor-args", it)) }
+                    addAll(listOf("-f", format, "--merge-output-format", "mp4", "--print", "after_move:filepath", "-o", outputTemplate))
+                }
                 val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id").apply {
                     addOption("--no-playlist")
                     addOption("--newline")
