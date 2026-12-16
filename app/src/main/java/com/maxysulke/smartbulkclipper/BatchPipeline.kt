@@ -157,21 +157,10 @@ class BatchPipeline(private val context: Context) {
         val mediaExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "flv", "ts", "3gp")
         val processId = "smart-batch-$id-${UUID.randomUUID()}"
         activeDownloadProcessId = processId
-        val heartbeat = ProgressHeartbeat()
-        val watchdog = launch {
-            while (true) {
-                delay(5_000L)
-                if (SystemClock.elapsedRealtime() - heartbeat.lastProgressTimestampMs > 45_000L) {
-                    YoutubeDL.destroyProcessById(processId)
-                    throw WatchdogTimeoutException()
-                }
-            }
-        }
         val diagnostics = mutableListOf<String>()
         try {
             attempts.forEachIndexed { index, format ->
                 ensureNotCancelled()
-                heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
                 val attemptDir = File(outputDir, "attempt_${index + 1}").apply { mkdirs() }
                 val outputTemplate = File(attemptDir, "%(id)s.%(ext)s").absolutePath
                 val args = listOf(
@@ -196,12 +185,28 @@ class BatchPipeline(private val context: Context) {
                 log.add("URL: https://www.youtube.com/watch?v=$id")
                 log.add("Request args: ${args.joinToString(" ")}")
                 log.add("Resolved output directory: ${attemptDir.absolutePath}")
-                val capturedStdout = mutableListOf<String>()
+                val capturedOutput = java.util.Collections.synchronizedList(mutableListOf<String>())
+                val startedAt = SystemClock.elapsedRealtime()
+                val activity = ProgressHeartbeat()
+                val executionHeartbeat = launch {
+                    while (true) {
+                        delay(30_000L)
+                        val elapsedSeconds = (SystemClock.elapsedRealtime() - startedAt) / 1000L
+                        val inactiveSeconds = (SystemClock.elapsedRealtime() - activity.lastProgressTimestampMs) / 1000L
+                        val files = attemptDir.listFiles()?.filter { it.isFile }?.joinToString { "${it.name}:${it.length()}B" }.orEmpty()
+                        log.add("yt-dlp still executing for $id: elapsed=${elapsedSeconds}s, since last output=${inactiveSeconds}s, files=${files.ifBlank { "<none>" }}")
+                    }
+                }
                 try {
                     val response = withContext(Dispatchers.IO) {
-                        YoutubeDL.execute(request, processId, false) { _, _, line ->
-                            heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
-                            if (line.isNotBlank()) capturedStdout += line
+                        YoutubeDL.execute(request, processId, false) { progress, _, line ->
+                            activity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                            if (!line.isNullOrBlank()) {
+                                capturedOutput.add(line)
+                                log.add("yt-dlp: $line")
+                            } else if (progress != null) {
+                                log.add("yt-dlp progress callback received")
+                            }
                         }
                     }
                     log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
@@ -217,26 +222,28 @@ class BatchPipeline(private val context: Context) {
                     if (response.exitCode == 0 && matchingFiles.isNotEmpty()) {
                         return@coroutineScope matchingFiles.first()
                     }
+                    diagnostics += "Attempt ${index + 1} did not produce a usable media file. Captured output: ${capturedOutput.joinToString("\n")}"
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log.add("Effective yt-dlp command: ${request.buildCommand().joinToString(" ")}")
-                    log.add("Captured stdout before exception:\n${capturedStdout.joinToString("\n")}")
-                    // YoutubeDL throws YoutubeDLException(stderr) for non-zero exits before returning a response.
+                    log.add("Captured yt-dlp output before exception:\n${capturedOutput.joinToString("\n")}")
                     log.add("yt-dlp stderr / exception message:\n${e.message}")
                     log.add("Attempt ${index + 1} exception: $e")
                     log.add(e.stackTraceToString())
-                    diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, stdout=${capturedStdout.joinToString("\n")}, stderr/exception=${e.message}, exception=$e"
+                    diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, stdout=${capturedOutput.joinToString("\n")}, stderr/exception=${e.message}, exception=$e"
+                } finally {
+                    executionHeartbeat.cancel()
                 }
             }
             val details = diagnostics.joinToString("\n---\n")
             log.add("All downloader format attempts failed for $id.")
             log.add(details)
-            throw IllegalStateException("All downloader formats failed for $id. See Error Log for exact request args, output scan, stdout and stderr. $details")
+            throw IllegalStateException("All downloader formats failed for $id. yt-dlp details follow: $details")
         } finally {
-            watchdog.cancel()
             YoutubeDL.destroyProcessById(processId)
             if (activeDownloadProcessId == processId) activeDownloadProcessId = null
+            // The enclosing batch directory is deleted by run() on success, failure, and cancellation.
         }
     }
 
