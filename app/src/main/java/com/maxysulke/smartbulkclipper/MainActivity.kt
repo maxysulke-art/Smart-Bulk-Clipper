@@ -59,12 +59,12 @@ class MainActivity:ComponentActivity(){
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
         val b=preview?:try{BatchParser.parse(input)}catch(e:Exception){error=e.message.orEmpty();return@Button}
-        val service=Intent(this@MainActivity,BatchForegroundService::class.java)
-         .setAction(BatchForegroundService.ACTION_START)
-         .putExtra(BatchForegroundService.EXTRA_INPUT,input)
+        val service=Intent(this@MainActivity,BatchProcessingService::class.java)
+         .setAction(BatchProcessingService.ACTION_START)
+         .putExtra(BatchProcessingService.EXTRA_INPUT,input)
         ContextCompat.startForegroundService(this@MainActivity,service)
        },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=preview!=null||input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
-       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchForegroundService::class.java).setAction(BatchForegroundService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
+       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
       status.exportPath?.let{path->Text("Saved: $path",color=tint);Button(onClick={val send=Intent(Intent.ACTION_SEND).apply{type="application/zip";putExtra(Intent.EXTRA_TEXT,path)};startActivity(Intent.createChooser(send,"Share ZIP"))}){Icon(Icons.Default.Share,null);Text("Share ZIP")}}
