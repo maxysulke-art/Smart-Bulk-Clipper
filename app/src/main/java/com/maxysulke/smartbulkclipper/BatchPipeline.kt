@@ -40,7 +40,7 @@ object BatchStateRepository {
     fun update(value: BatchUiState) { mutableState.value = value }
 }
 
-private class TailLog(private val capacity: Int = 120) {
+private class TailLog(private val capacity: Int = 600) {
     private val lines = ArrayDeque<String>()
     @Synchronized fun add(value: String?) {
         value.orEmpty().lineSequence().forEach { line ->
@@ -95,17 +95,41 @@ private fun isEncoderUnavailable(logs: String): Boolean {
     }
 }
 
-internal data class DownloadAttempt(val format: String, val extractorArgs: String? = null)
+internal data class DownloadAttempt(
+    val label: String,
+    val format: String,
+    val extractorArgs: String? = null
+)
 
 internal fun buildDownloadAttempts(): List<DownloadAttempt> = listOf(
-    DownloadAttempt("bv*+ba/b"),
-    DownloadAttempt("bv*[height<=1080]+ba/b[height<=1080]", "youtube:player_client=android_vr"),
-    DownloadAttempt("bv*[height<=1080]+ba/b[height<=1080]", "youtube:player_client=web_embedded"),
-    DownloadAttempt("b")
+    DownloadAttempt("default clients", "bestvideo*+bestaudio*/best"),
+    DownloadAttempt("android_vr", "bestvideo*+bestaudio*/best", "youtube:player_client=android_vr"),
+    DownloadAttempt("tv", "bestvideo*+bestaudio*/best", "youtube:player_client=tv"),
+    DownloadAttempt("web_safari HLS fallback", "best[protocol*=m3u8]/best", "youtube:player_client=web_safari")
 )
 
 internal fun supportsLatestYtDlpRuntime(major: Int, minor: Int): Boolean =
     major > 3 || (major == 3 && minor >= 11)
+
+internal fun summarizeDownloadFailure(logs: String): String {
+    val lower = logs.lowercase(Locale.US)
+    val causes = mutableListOf<String>()
+    if (lower.contains("quickjs") && (lower.contains("typeerror: not a function") || lower.contains("error solving"))) {
+        causes += "JavaScript challenge failure: bundled QuickJS could not solve YouTube's n/sig challenge (TypeError: not a function)."
+    }
+    if (lower.contains("http error 403") || lower.contains("403: forbidden") || lower.contains("po token")) {
+        causes += "YouTube stream access was rejected (HTTP 403 / PO-token restriction); changing format selectors cannot supply the required video-bound token."
+    }
+    if (lower.contains("sabr") || lower.contains("only images are available") || lower.contains("requested format is not available")) {
+        causes += "YouTube returned SABR-only, image-only, or no matching downloadable media formats for one or more player clients."
+    }
+    return if (causes.isEmpty()) {
+        "yt-dlp could not obtain a downloadable video stream. Review the per-client diagnostics below."
+    } else {
+        causes.joinToString(" ")
+    }
+}
+
 
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
@@ -276,11 +300,6 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 val attemptDir = File(outputDir, "attempt_${index + 1}").apply { mkdirs() }
                 val outputTemplate = File(attemptDir, "%(id)s.%(ext)s").absolutePath
-                val args = buildList {
-                    addAll(listOf("--no-playlist", "--newline", "--socket-timeout", "20", "--retries", "2", "--extractor-retries", "2", "--fragment-retries", "2", "--concurrent-fragments", "4"))
-                    attempt.extractorArgs?.let { addAll(listOf("--extractor-args", it)) }
-                    addAll(listOf("-f", format, "--merge-output-format", "mp4", "--print", "after_move:filepath", "-o", outputTemplate))
-                }
                 val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id").apply {
                     addOption("--no-playlist")
                     addOption("--newline")
@@ -289,17 +308,18 @@ class BatchPipeline(private val context: Context) {
                     addOption("--extractor-retries", "2")
                     addOption("--fragment-retries", "2")
                     addOption("--concurrent-fragments", "4")
+                    addOption("--remote-components", "ejs:github")
                     attempt.extractorArgs?.let { addOption("--extractor-args", it) }
                     addOption("-f", format)
                     addOption("--merge-output-format", "mp4")
                     addOption("--print", "after_move:filepath")
                     addOption("-o", outputTemplate)
                 }
-                log.add("Download attempt ${index + 1}/${attempts.size}")
+                log.add("Download attempt ${index + 1}/${attempts.size}: ${attempt.label}")
                 log.add("Format selector: $format")
+                log.add("EJS solver source: remote GitHub components enabled")
                 attempt.extractorArgs?.let { log.add("YouTube extractor fallback: $it") }
                 log.add("URL: https://www.youtube.com/watch?v=$id")
-                log.add("Request args: ${args.joinToString(" ")}")
                 log.add("Resolved output directory: ${attemptDir.absolutePath}")
                 val capturedOutput = java.util.Collections.synchronizedList(mutableListOf<String>())
                 val startedAt = SystemClock.elapsedRealtime()
@@ -351,9 +371,17 @@ class BatchPipeline(private val context: Context) {
                         .sortedByDescending { it.lastModified() }
                         .toList()
                     log.add("Matching media files: ${matchingFiles.joinToString { "${it.name} (${it.length()} bytes)" }.ifBlank { "<none>" }}")
-                    diagnostics += "Attempt ${index + 1} format='$format', extractorArgs=${attempt.extractorArgs}, exit=${response.exitCode}, dir=${attemptDir.absolutePath}, files=${matchingFiles.map { "${it.name}:${it.length()}" }}, stdout=${response.out}, stderr=${response.err}"
+                    val attemptText = listOf(response.out, response.err, capturedOutput.joinToString("\n")).joinToString("\n")
+                    diagnostics += "Attempt ${index + 1} client='${attempt.label}' format='$format', extractorArgs=${attempt.extractorArgs}, exit=${response.exitCode}, dir=${attemptDir.absolutePath}, files=${matchingFiles.map { "${it.name}:${it.length()}" }}, stdout=${response.out}, stderr=${response.err}"
                     if (response.exitCode == 0 && matchingFiles.isNotEmpty()) {
                         return@coroutineScope matchingFiles.first()
+                    }
+                    if (attemptText.contains("Only images are available for download", ignoreCase = true)) {
+                        log.add("Skipping remaining format retries for client '${attempt.label}': yt-dlp exposed thumbnails/images only, not a video stream.")
+                    } else if (attemptText.contains("Requested format is not available", ignoreCase = true)) {
+                        log.add("Client '${attempt.label}' has no matching video format; moving to a different player client.")
+                    } else {
+                        log.add("Client '${attempt.label}' did not produce a usable media file; moving to a different player client.")
                     }
                     diagnostics += "Attempt ${index + 1} did not produce a usable media file. Captured output: ${capturedOutput.joinToString("\n")}"
                 } catch (e: DownloadStartupStallException) {
@@ -377,9 +405,11 @@ class BatchPipeline(private val context: Context) {
                 }
             }
             val details = diagnostics.joinToString("\n---\n")
-            log.add("All downloader format attempts failed for $id.")
+            val summary = summarizeDownloadFailure(details)
+            log.add("Download failure summary: $summary")
+            log.add("All downloader client attempts failed for $id; full per-attempt diagnostics follow.")
             log.add(details)
-            throw IllegalStateException("All downloader formats failed for $id. yt-dlp details follow: $details")
+            throw IllegalStateException("Download failed for $id. $summary Full per-attempt diagnostics are available in Error Log.")
         } finally {
             YoutubeDL.destroyProcessById(processId)
             if (activeDownloadProcessId == processId) activeDownloadProcessId = null
