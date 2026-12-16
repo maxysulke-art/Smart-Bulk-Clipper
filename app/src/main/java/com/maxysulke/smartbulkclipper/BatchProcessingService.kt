@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,7 @@ class BatchProcessingService : Service() {
     private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
     private var batchJob: Job? = null
     private lateinit var pipeline: BatchPipeline
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -43,6 +45,7 @@ class BatchProcessingService : Service() {
             }
             ACTION_START, null -> {
                 startForeground(NOTIFICATION_ID, buildNotification("Preparing batch"))
+                acquireWakeLock()
                 if (batchJob?.isActive == true) return START_NOT_STICKY
                 val input = intent?.getStringExtra(EXTRA_INPUT).orEmpty()
                 batchJob = serviceScope.launch {
@@ -56,6 +59,7 @@ class BatchProcessingService : Service() {
                         val current = BatchStateRepository.state.value
                         BatchStateRepository.update(current.copy(message = "Batch failed: ${e.message}", isRunning = false))
                     } finally {
+                        releaseWakeLock()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -82,10 +86,24 @@ class BatchProcessingService : Service() {
         )
         .build()
 
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld != true) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:SmartBulkBatch")
+                .apply { setReferenceCounted(false); acquire() }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         batchJob?.cancel()
+        releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
     }
