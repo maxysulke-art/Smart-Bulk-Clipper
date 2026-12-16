@@ -93,7 +93,7 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 activeLog = TailLog()
                 try {
-                    val source = kotlinx.coroutines.withTimeout(20 * 60 * 1000L) {
+                    val source = kotlinx.coroutines.withTimeout(60 * 60 * 1000L) {
                         downloadWithWatchdog(id, sources, activeLog)
                     }
                     sourceMap[id] = source
