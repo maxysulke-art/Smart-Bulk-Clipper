@@ -175,12 +175,12 @@ class BatchPipeline(private val context: Context) {
     private suspend fun renderWithWatchdog(
         source: File, output: File, start: Long, duration: Long, audio: AudioMode, log: TailLog
     ) = coroutineScope {
-        val lastProgressTimestampMs = AtomicLong(SystemClock.elapsedRealtime())
+        val heartbeat = ProgressHeartbeat()
         var sessionId: Long? = null
         val watchdog = launch {
             while (true) {
                 delay(5_000L)
-                if (SystemClock.elapsedRealtime() - lastProgressTimestampMs.get() > 45_000L) {
+                if (SystemClock.elapsedRealtime() - heartbeat.lastProgressTimestampMs > 45_000L) {
                     sessionId?.let { FFmpegKit.cancel(it) }
                     throw WatchdogTimeoutException()
                 }
@@ -194,7 +194,7 @@ class BatchPipeline(private val context: Context) {
                     command,
                     { completed -> if (continuation.isActive) continuation.resume(completed) },
                     { entry -> log.add(entry.message) },
-                    { _ -> lastProgressTimestampMs.set(SystemClock.elapsedRealtime()) }
+                    { _ -> heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime() }
                 )
                 sessionId = created.sessionId
                 activeFfmpegSessionId = created.sessionId
