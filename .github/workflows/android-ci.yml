@@ -20,12 +20,50 @@ jobs:
        test -x "$SDKMANAGER"
        "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
    - uses: gradle/actions/setup-gradle@v4
-   - run: ./gradlew testDebugUnitTest
-   - run: ./gradlew assembleDebug
-   - name: Verify APK
+   - name: Run unit tests (retry transient repository failures)
      run: |
-      test -s app/build/outputs/apk/debug/app-debug.apk
-      unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q 'lib/arm64-v8a/'
+       for attempt in 1 2 3; do
+         ./gradlew testDebugUnitTest && exit 0
+         if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying in 20 seconds"; sleep 20; fi
+       done
+       exit 1
+   - name: Report unit test totals
+     if: success()
+     run: |
+       python3 - <<'PY'
+       import glob, xml.etree.ElementTree as ET
+       files = glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
+       totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+       for path in files:
+           root = ET.parse(path).getroot()
+           suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+           for suite in suites:
+               for key in totals:
+                   totals[key] += int(suite.attrib.get(key, 0))
+       print("UNIT_TEST_TOTALS " + " ".join(f"{k}={v}" for k, v in totals.items()))
+       if not files or totals["tests"] == 0 or totals["failures"] or totals["errors"]:
+           raise SystemExit("Unit test reports missing or contain failures")
+       PY
+   - name: Assemble debug APK
+     run: |
+       for attempt in 1 2 3; do
+         ./gradlew assembleDebug && exit 0
+         if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying in 20 seconds"; sleep 20; fi
+       done
+       exit 1
+   - name: Verify APK and arm64 native libraries
+     run: |
+       APK=app/build/outputs/apk/debug/app-debug.apk
+       test -s "$APK"
+       unzip -Z1 "$APK" > apk-contents.txt
+       grep -qx 'lib/arm64-v8a/libpython.so' apk-contents.txt
+       grep -qx 'lib/arm64-v8a/libpython.zip.so' apk-contents.txt
+       grep -qx 'lib/arm64-v8a/libqjs.so' apk-contents.txt
+       SO_COUNT=$(grep -Ec '^lib/arm64-v8a/[^/]+\.so$' apk-contents.txt)
+       test "$SO_COUNT" -ge 4
+       echo "APK_BYTES=$(stat -c%s "$APK")"
+       echo "ARM64_NATIVE_SO_COUNT=$SO_COUNT"
+       grep '^lib/arm64-v8a/.*\.so$' apk-contents.txt
    - uses: actions/upload-artifact@v4
      with:
       name: smart-bulk-clipper-arm64-debug
