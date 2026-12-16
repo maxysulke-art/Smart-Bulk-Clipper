@@ -45,20 +45,28 @@ class BatchProcessingService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Preparing batch"))
+                // Ignore duplicate starts before touching the notification or active job.
+                if (batchJob?.isActive == true || BatchStateRepository.state.value.isRunning) return START_NOT_STICKY
+                startForeground(NOTIFICATION_ID, buildNotification("Starting batch"))
                 acquireWakeLock()
-                if (batchJob?.isActive == true) return START_NOT_STICKY
                 val input = intent?.getStringExtra(EXTRA_INPUT).orEmpty()
+                BatchStateRepository.update(BatchUiState("Starting service...", 0, 0, isRunning = true))
                 batchJob = serviceScope.launch {
                     try {
                         val parsed = BatchParser.parse(input)
+                        BatchStateRepository.update(BatchUiState("Starting downloader...", 0, parsed.clips.size, isRunning = true))
                         pipeline.run(parsed)
                     } catch (e: CancellationException) {
                         val current = BatchStateRepository.state.value
                         BatchStateRepository.update(current.copy(message = "Batch cancelled", isRunning = false))
                     } catch (e: Exception) {
                         val current = BatchStateRepository.state.value
-                        BatchStateRepository.update(current.copy(message = "Batch failed: ${e.message}", isRunning = false))
+                        val trace = e.stackTraceToString().lineSequence().toList().takeLast(30)
+                        BatchStateRepository.update(current.copy(
+                            message = "Failed — tap Error Log",
+                            errors = (current.errors + e.toString() + trace).takeLast(30),
+                            isRunning = false
+                        ))
                     } finally {
                         releaseWakeLock()
                         stopForeground(STOP_FOREGROUND_REMOVE)
