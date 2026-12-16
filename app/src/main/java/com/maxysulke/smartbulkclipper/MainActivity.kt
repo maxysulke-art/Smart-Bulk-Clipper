@@ -1,8 +1,9 @@
 package com.maxysulke.smartbulkclipper
 import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,16 +21,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 private val accents=listOf(Color(0xFFE5C158),Color(0xFF38BDF8),Color(0xFF10B981),Color(0xFFF43F5E),Color(0xFFA855F7))
 class MainActivity:ComponentActivity(){
- private lateinit var pipeline:BatchPipeline
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);pipeline=BatchPipeline(this);setContent{Screen()}}
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{Screen()}}
  @Composable private fun Screen(){
   var input by remember{mutableStateOf("")};var accent by remember{mutableIntStateOf(0)};var preview by remember{mutableStateOf<ParsedBatch?>(null)}
   var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
-  val status by pipeline.status.collectAsState();val tint=accents[accent]
+  val status by BatchStateRepository.state.collectAsState();val tint=accents[accent]
   MaterialTheme(colorScheme=darkColorScheme(primary=tint,background=Color(0xFF090B10),surface=Color(0xFF141824))){
    Column(Modifier.fillMaxSize().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("SMART BULK",style=MaterialTheme.typography.headlineSmall,color=Color.White);Text("CLIPPER / CREATOR TOOLS",color=tint,style=MaterialTheme.typography.labelSmall)};Icon(Icons.Default.Movie,null,tint,Modifier.size(34.dp))}
@@ -62,10 +60,11 @@ class MainActivity:ComponentActivity(){
        Button(onClick={
         val b=preview?:try{BatchParser.parse(input)}catch(e:Exception){error=e.message.orEmpty();return@Button}
         val service=Intent(this@MainActivity,BatchForegroundService::class.java)
-        if(Build.VERSION.SDK_INT>=26)startForegroundService(service)else startService(service)
-        lifecycleScope.launch{try{pipeline.run(b)}catch(e:Exception){error=e.message.orEmpty()}finally{stopService(service)}}
+         .setAction(BatchForegroundService.ACTION_START)
+         .putExtra(BatchForegroundService.EXTRA_INPUT,input)
+        ContextCompat.startForegroundService(this@MainActivity,service)
        },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=preview!=null||input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
-       OutlinedButton(onClick={pipeline.cancel()}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
+       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchForegroundService::class.java).setAction(BatchForegroundService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
       status.exportPath?.let{path->Text("Saved: $path",color=tint);Button(onClick={val send=Intent(Intent.ACTION_SEND).apply{type="application/zip";putExtra(Intent.EXTRA_TEXT,path)};startActivity(Intent.createChooser(send,"Share ZIP"))}){Icon(Icons.Default.Share,null);Text("Share ZIP")}}
