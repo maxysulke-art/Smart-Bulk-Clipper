@@ -71,7 +71,18 @@ class MainActivity:ComponentActivity(){
      }
     }
    }
-   if(showLog)AlertDialog(onDismissRequest={showLog=false},confirmButton={TextButton(onClick={showLog=false}){Text("Close")}},title={Text("Batch Error Log")},text={Text((status.errors+error).joinToString("\n").ifBlank{status.message})})
+   if(showLog)AlertDialog(
+    onDismissRequest={showLog=false},
+    confirmButton={Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     TextButton(onClick={
+      val logText=(status.errors+error).joinToString("\\n").ifBlank{status.message}
+      (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Smart Bulk Clipper error log",logText))
+     }){Text("Copy Log")}
+     TextButton(onClick={showLog=false}){Text("Close")}
+    }},
+    title={Text("Batch Error Log")},
+    text={Text((status.errors+error).joinToString("\\n").ifBlank{status.message})}
+   )
   }
  }
 }
