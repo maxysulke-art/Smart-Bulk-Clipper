@@ -61,10 +61,14 @@ class BatchProcessingService : Service() {
                         BatchStateRepository.update(current.copy(message = "Batch cancelled", isRunning = false))
                     } catch (e: Exception) {
                         val current = BatchStateRepository.state.value
-                        val trace = e.stackTraceToString().lineSequence().toList().takeLast(30)
+                        val causeDetails = generateSequence(e as Throwable?) { it.cause }
+                            .map { cause -> "${cause::class.java.simpleName}: ${cause.message.orEmpty()}" }
+                            .toList()
+                        val trace = e.stackTraceToString().lineSequence().toList().takeLast(80)
+                        // Keep the pipeline's yt-dlp diagnostics intact; append the service-level cause chain.
                         BatchStateRepository.update(current.copy(
                             message = "Failed — tap Error Log",
-                            errors = (current.errors + e.toString() + trace).takeLast(30),
+                            errors = (current.errors + causeDetails + trace).takeLast(120),
                             isRunning = false
                         ))
                     } finally {
