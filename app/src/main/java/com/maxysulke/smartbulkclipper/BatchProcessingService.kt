@@ -54,7 +54,7 @@ class BatchProcessingService : Service() {
                 batchJob = serviceScope.launch {
                     try {
                         val parsed = BatchParser.parse(input)
-                        BatchStateRepository.update(BatchUiState("Starting downloader...", 0, parsed.clips.size, isRunning = true))
+                        BatchStateRepository.update(BatchUiState("Starting service...", 0, parsed.clips.size, isRunning = true))
                         pipeline.run(parsed)
                     } catch (e: CancellationException) {
                         val current = BatchStateRepository.state.value
