@@ -78,10 +78,14 @@ class BatchPipeline(private val context: Context) {
         try {
             BatchStateRepository.update(BatchUiState("Initializing downloader (1st run may take ~10s)...", 0, batch.clips.size, isRunning = true))
             // Native/Python extraction can block on first launch. Bound it and make failures visible.
-            withContext(Dispatchers.IO) {
-                kotlinx.coroutines.withTimeout(120_000L) {
-                    runInterruptible { YoutubeDL.getInstance().init(context.applicationContext) }
+            try {
+                withContext(Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeout(120_000L) {
+                        runInterruptible { YoutubeDL.getInstance().init(context.applicationContext) }
+                    }
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                throw IllegalStateException("Downloader initialization timed out after 120s", e)
             }
             val sourceMap = mutableMapOf<String, File>()
             batch.uniqueVideoIds.forEachIndexed { index, id ->
