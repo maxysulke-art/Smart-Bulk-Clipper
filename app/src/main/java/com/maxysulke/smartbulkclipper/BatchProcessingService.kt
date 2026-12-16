@@ -38,6 +38,7 @@ class BatchProcessingService : Service() {
                 batchJob?.cancel(CancellationException("Cancelled by user"))
                 BatchStateRepository.update(BatchUiState("Cancelling batch…", isRunning = true))
                 if (batchJob?.isActive != true) {
+                    releaseWakeLock()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
                 }
