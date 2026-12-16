@@ -58,6 +58,42 @@ private class ProgressHeartbeat {
 
 private class DownloadStartupStallException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
+internal fun buildRenderCommand(
+    sourcePath: String,
+    outputPath: String,
+    start: Long,
+    duration: Long,
+    audio: AudioMode,
+    encoder: String
+): String {
+    val audioArgs = if (audio == AudioMode.MUTE) "-an" else "-c:a aac -b:a 192k"
+    val videoArgs = when (encoder) {
+        "libopenh264" -> "-c:v libopenh264 -b:v 4M -maxrate 5M -bufsize 8M"
+        "h264_mediacodec" -> "-c:v h264_mediacodec -b:v 4M"
+        "mpeg4" -> "-c:v mpeg4 -q:v 5"
+        else -> error("Unsupported render encoder: $encoder")
+    }
+    val filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+    return "-y -ss $start -i '\${sourcePath.replace("'", "'\\\\''")}' -t $duration " +
+        "-vf $filter -pix_fmt yuv420p $videoArgs $audioArgs -movflags +faststart " +
+        "'\${outputPath.replace("'", "'\\\\''")}'"
+}
+
+private fun isEncoderUnavailable(logs: String): Boolean {
+    val lower = logs.lowercase(Locale.US)
+    return listOf(
+        "unknown encoder",
+        "encoder not found",
+        "encoder .* not found",
+        "not supported",
+        "mediacodec.*failed",
+        "could not find encoder",
+        "error initializing output stream"
+    ).any { pattern ->
+        if (pattern.contains(".*")) Regex(pattern).containsMatchIn(lower) else lower.contains(pattern)
+    }
+}
+
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
     @Volatile private var activeDownloadProcessId: String? = null
@@ -308,34 +344,57 @@ class BatchPipeline(private val context: Context) {
                 delay(30_000L)
                 val elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000L
                 val quiet = (SystemClock.elapsedRealtime() - lastActivity.lastProgressTimestampMs) / 1000L
-                log.add("FFmpeg still executing: elapsed=${elapsed}s, since last callback/log=${quiet}s, outputExists=${output.exists()}, outputBytes=${output.length()}")
+                log.add("FFmpeg still executing: elapsed=\${elapsed}s, since last callback/log=\${quiet}s, outputExists=\${output.exists()}, outputBytes=\${output.length()}")
             }
         }
+        val encoders = listOf("libopenh264", "h264_mediacodec", "mpeg4")
         try {
-            val audioArgs = if (audio == AudioMode.MUTE) "-an" else "-c:a aac -b:a 192k"
-            val command = "-y -ss $start -i ${quote(source.absolutePath)} -t $duration -vf scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920 -c:v libx264 -preset veryfast -crf 20 $audioArgs -movflags +faststart ${quote(output.absolutePath)}"
-            log.add("FFmpeg command: $command")
-            val session = suspendCancellableCoroutine { continuation ->
-                val created = FFmpegKit.executeAsync(
-                    command,
-                    { completed -> if (continuation.isActive) continuation.resume(completed) },
-                    { entry ->
-                        lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
-                        log.add(entry.message)
-                    },
-                    { stats ->
-                        lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
-                        log.add("FFmpeg stats: time=${stats.time}, size=${stats.size}, bitrate=${stats.bitrate}, speed=${stats.speed}")
-                    }
-                )
-                sessionId = created.sessionId
-                activeFfmpegSessionId = created.sessionId
-                continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
+            var lastFailure: String? = null
+            for ((index, encoder) in encoders.withIndex()) {
+                ensureNotCancelled()
+                output.delete()
+                val command = buildRenderCommand(source.absolutePath, output.absolutePath, start, duration, audio, encoder)
+                log.add("FFmpeg render attempt \${index + 1}/\${encoders.size}; encoder=\$encoder")
+                log.add("FFmpeg command: \$command")
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                    message = if (index == 0) "Rendering…" else "Retrying render with \$encoder…",
+                    isRunning = true
+                ))
+                val session = suspendCancellableCoroutine { continuation ->
+                    val created = FFmpegKit.executeAsync(
+                        command,
+                        { completed -> if (continuation.isActive) continuation.resume(completed) },
+                        { entry ->
+                            lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                            log.add(entry.message)
+                        },
+                        { stats ->
+                            lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                            log.add("FFmpeg stats: time=\${stats.time}, size=\${stats.size}, bitrate=\${stats.bitrate}, speed=\${stats.speed}")
+                        }
+                    )
+                    sessionId = created.sessionId
+                    activeFfmpegSessionId = created.sessionId
+                    continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
+                }
+                completedNormally = true
+                log.add("FFmpeg encoder=\$encoder return code: \${session.returnCode}")
+                val sessionLogs = session.allLogsAsString.orEmpty()
+                log.add(sessionLogs)
+                if (ReturnCode.isSuccess(session.returnCode) && output.isFile && output.length() > 0L) {
+                    return@coroutineScope
+                }
+                output.delete()
+                val failure = "encoder=\$encoder, returnCode=\${session.returnCode}, logs=\$sessionLogs"
+                lastFailure = failure
+                log.add("Render attempt failed: \$failure")
+                if (!isEncoderUnavailable(sessionLogs)) {
+                    error("FFmpeg render failed using \$encoder: \$sessionLogs")
+                }
+                log.add("Encoder \$encoder is unavailable on this FFmpeg build/device; trying the next compatible encoder.")
+                completedNormally = false
             }
-            completedNormally = true
-            log.add("FFmpeg return code: ${session.returnCode}")
-            log.add(session.allLogsAsString)
-            check(ReturnCode.isSuccess(session.returnCode)) { "FFmpeg failed with return code ${session.returnCode}: ${session.allLogsAsString}" }
+            error("No compatible video encoder could render this clip. Last failure: \${lastFailure.orEmpty()}")
         } catch (e: Exception) {
             log.add(e.toString())
             log.add(e.stackTraceToString())
