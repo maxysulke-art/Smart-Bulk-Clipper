@@ -155,7 +155,7 @@ class BatchPipeline(private val context: Context) {
             "best"
         )
         val mediaExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "flv", "ts", "3gp")
-        val processId = "smart-batch-$id-\${UUID.randomUUID()}"
+        val processId = "smart-batch-$id-${UUID.randomUUID()}"
         activeDownloadProcessId = processId
         val heartbeat = ProgressHeartbeat()
         val watchdog = launch {
@@ -172,7 +172,7 @@ class BatchPipeline(private val context: Context) {
             attempts.forEachIndexed { index, format ->
                 ensureNotCancelled()
                 heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
-                val attemptDir = File(outputDir, "attempt_\${index + 1}").apply { mkdirs() }
+                val attemptDir = File(outputDir, "attempt_${index + 1}").apply { mkdirs() }
                 val outputTemplate = File(attemptDir, "%(id)s.%(ext)s").absolutePath
                 val args = listOf(
                     "--no-playlist",
@@ -192,37 +192,37 @@ class BatchPipeline(private val context: Context) {
                     addOption("--print", "after_move:filepath")
                     addOption("-o", outputTemplate)
                 }
-                log.add("Download attempt \${index + 1}/\${attempts.size}")
+                log.add("Download attempt ${index + 1}/${attempts.size}")
                 log.add("URL: https://www.youtube.com/watch?v=$id")
-                log.add("Request args: \${args.joinToString(" ")}")
-                log.add("Resolved output directory: \${attemptDir.absolutePath}")
+                log.add("Request args: ${args.joinToString(" ")}")
+                log.add("Resolved output directory: ${attemptDir.absolutePath}")
                 try {
                     val response = withContext(Dispatchers.IO) {
                         YoutubeDL.execute(request, processId, false) { _, _, _ ->
                             heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
                         }
                     }
-                    log.add("yt-dlp exit code: \${response.exitCode}")
-                    log.add("response.out:\\n\${response.out}")
-                    log.add("response.stderr:\\n\${response.err}")
+                    log.add("yt-dlp exit code: ${response.exitCode}")
+                    log.add("response.out:\n${response.out}")
+                    log.add("response.stderr:\n${response.err}")
                     val matchingFiles = attemptDir.walkTopDown()
                         .filter { it.isFile && it.extension.lowercase(Locale.US) in mediaExtensions && it.length() > 0L }
                         .sortedByDescending { it.lastModified() }
                         .toList()
-                    log.add("Matching media files: \${matchingFiles.joinToString { "\${it.name} (\${it.length()} bytes)" }.ifBlank { "<none>" }}")
-                    diagnostics += "Attempt \${index + 1} format='$format', exit=\${response.exitCode}, dir=\${attemptDir.absolutePath}, files=\${matchingFiles.map { "\${it.name}:\${it.length()}" }}, stdout=\${response.out}, stderr=\${response.err}"
+                    log.add("Matching media files: ${matchingFiles.joinToString { "${it.name} (${it.length()} bytes)" }.ifBlank { "<none>" }}")
+                    diagnostics += "Attempt ${index + 1} format='$format', exit=${response.exitCode}, dir=${attemptDir.absolutePath}, files=${matchingFiles.map { "${it.name}:${it.length()}" }}, stdout=${response.out}, stderr=${response.err}"
                     if (response.exitCode == 0 && matchingFiles.isNotEmpty()) {
                         return@coroutineScope matchingFiles.first()
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.add("Attempt \${index + 1} exception: $e")
+                    log.add("Attempt ${index + 1} exception: $e")
                     log.add(e.stackTraceToString())
-                    diagnostics += "Attempt \${index + 1} format='$format', dir=\${attemptDir.absolutePath}, exception=$e"
+                    diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, exception=$e"
                 }
             }
-            val details = diagnostics.joinToString("\\n---\\n")
+            val details = diagnostics.joinToString("\n---\n")
             log.add("All downloader format attempts failed for $id.")
             log.add(details)
             throw IllegalStateException("All downloader formats failed for $id. See Error Log for exact request args, output scan, stdout and stderr. $details")
