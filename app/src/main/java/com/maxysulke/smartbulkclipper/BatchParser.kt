@@ -27,5 +27,5 @@ object BatchParser {
   val id=when { host=="youtu.be"->p.substringBefore('/'); host.endsWith("youtube.com")&&p=="watch"->u.rawQuery.orEmpty().split("&").firstOrNull{it.startsWith("v=")}?.substringAfter("="); host.endsWith("youtube.com")&&p.startsWith("shorts/")->p.removePrefix("shorts/").substringBefore('/'); else->null }
   id?.takeIf{validId.matches(it)}
  } catch(_:Exception){null}
- fun parseTime(v:String):Long { val p=v.split(":").map{it.toLongOrNull()?:error("Bad timestamp: $v")}; require(p.all{it>=0}); return when(p.size){2->p[0]*60+p[1];3->p[0]*3600+p[1]*60+p[2];else->error("Use MM:SS or HH:MM:SS")} }
+ fun parseTime(v:String):Long { val p=v.split(":").map{it.toLongOrNull()?:error("Bad timestamp: $v")}; require(p.all{it>=0}); require(p.size==2||p.size==3){"Use MM:SS or HH:MM:SS"}; require(p.last()<60){"Seconds must be below 60"}; if(p.size==3)require(p[1]<60){"Minutes must be below 60"}; return if(p.size==2)p[0]*60+p[1] else p[0]*3600+p[1]*60+p[2] }
 }
