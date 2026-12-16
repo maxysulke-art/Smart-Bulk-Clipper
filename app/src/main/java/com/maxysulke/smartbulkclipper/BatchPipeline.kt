@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
+import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
@@ -94,6 +95,15 @@ private fun isEncoderUnavailable(logs: String): Boolean {
     }
 }
 
+internal data class DownloadAttempt(val format: String, val extractorArgs: String? = null)
+
+internal fun buildDownloadAttempts(): List<DownloadAttempt> = listOf(
+    DownloadAttempt("bv*+ba/b"),
+    DownloadAttempt("bv*[height<=1080]+ba/b[height<=1080]", "youtube:player_client=android_vr"),
+    DownloadAttempt("bv*[height<=1080]+ba/b[height<=1080]", "youtube:player_client=web_embedded"),
+    DownloadAttempt("b")
+)
+
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
     @Volatile private var activeDownloadProcessId: String? = null
@@ -120,13 +130,19 @@ class BatchPipeline(private val context: Context) {
             try {
                 withContext(Dispatchers.IO) {
                     kotlinx.coroutines.withTimeout(120_000L) {
-                        runInterruptible { YoutubeDL.getInstance().init(context.applicationContext) }
+                        runInterruptible {
+                            // The maintained wrapper points --ffmpeg-location at libffmpeg.so.
+                            // Its optional module supplies that binary and its runtime libraries.
+                            FFmpeg.getInstance().init(context.applicationContext)
+                            YoutubeDL.getInstance().init(context.applicationContext)
+                        }
                     }
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 throw IllegalStateException("Downloader initialization timed out after 120s", e)
             }
             activeLog.add("Engine initialized in ${(SystemClock.elapsedRealtime() - initStartedAt) / 1000}s.")
+            maybeUpdateYtDlp(activeLog)
             val sourceMap = mutableMapOf<String, File>()
             batch.uniqueVideoIds.forEachIndexed { index, id ->
                 BatchStateRepository.update(BatchUiState("Resolving stream ${index + 1}/${batch.uniqueVideoIds.size}…", rendered.size, batch.clips.size, isRunning = true))
@@ -196,23 +212,64 @@ class BatchPipeline(private val context: Context) {
         }
     }
 
+    private fun maybeUpdateYtDlp(log: TailLog) {
+        val preferences = context.getSharedPreferences("downloader_maintenance", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val lastCheck = preferences.getLong("last_compatibility_check_ms", 0L)
+        if (now - lastCheck < 7L * 24L * 60L * 60L * 1000L) {
+            log.add("yt-dlp update check skipped: compatibility was checked within the last 7 days.")
+            return
+        }
+
+        try {
+            // --list-extractors + --verbose reports the Python interpreter actually running yt-dlp.
+            val probe = YoutubeDLRequest(emptyList()).apply {
+                addOption("--verbose")
+                addOption("--list-extractors")
+            }
+            val response = YoutubeDL.execute(probe, null, true)
+            val diagnostic = response.out + "\n" + response.err
+            val python = Regex("""Python\s+(\d+)\.(\d+)""").find(diagnostic)
+            if (python == null) {
+                log.add("yt-dlp auto-update skipped: could not verify the embedded Python version safely.")
+                log.add("Runtime probe output: ${diagnostic.takeLast(2500)}")
+                return
+            }
+
+            val major = python.groupValues[1].toInt()
+            val minor = python.groupValues[2].toInt()
+            log.add("Embedded yt-dlp Python runtime: $major.$minor")
+            if (major < 3 || (major == 3 && minor < 11)) {
+                log.add("yt-dlp stable update skipped: releases from 2026.10.26 require Python 3.11+, while this app bundles Python $major.$minor. Updating would make the downloader incompatible.")
+                preferences.edit().putLong("last_compatibility_check_ms", now).apply()
+                return
+            }
+
+            val status = YoutubeDL.getInstance().updateYoutubeDL(
+                context.applicationContext,
+                YoutubeDL.UpdateChannel.STABLE
+            )
+            log.add("yt-dlp stable update result: $status; installed version=${YoutubeDL.versionName(context.applicationContext) ?: YoutubeDL.version(context.applicationContext) ?: "bundled"}")
+            preferences.edit().putLong("last_compatibility_check_ms", now).apply()
+        } catch (e: Exception) {
+            // A failed update check must never prevent a download using the bundled version.
+            log.add("yt-dlp stable update check failed; continuing with the installed version: ${e.message}")
+        }
+    }
+
     private fun ensureNotCancelled() {
         if (cancelled) throw CancellationException("Batch cancelled")
     }
 
     private suspend fun downloadWithWatchdog(id: String, outputDir: File, log: TailLog): File = coroutineScope {
-        val attempts = listOf(
-            "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][ext=mp4]/best[ext=mp4]",
-            "bv*[height<=1080]+ba/b[height<=1080]",
-            "bv*+ba/best",
-            "best"
-        )
+        val attempts = buildDownloadAttempts()
         val mediaExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "flv", "ts", "3gp")
         val processId = "smart-batch-$id-${UUID.randomUUID()}"
         activeDownloadProcessId = processId
         val diagnostics = mutableListOf<String>()
         try {
-            attempts.forEachIndexed { index, format ->
+            attempts.forEachIndexed { index, attempt ->
+                val format = attempt.format
                 ensureNotCancelled()
                 val attemptDir = File(outputDir, "attempt_${index + 1}").apply { mkdirs() }
                 val outputTemplate = File(attemptDir, "%(id)s.%(ext)s").absolutePath
@@ -224,6 +281,7 @@ class BatchPipeline(private val context: Context) {
                     "--extractor-retries", "2",
                     "--fragment-retries", "2",
                     "--concurrent-fragments", "4",
+                    *if (attempt.extractorArgs != null) listOf("--extractor-args", attempt.extractorArgs).toTypedArray() else emptyArray(),
                     "-f", format,
                     "--merge-output-format", "mp4",
                     "--print", "after_move:filepath",
@@ -237,12 +295,15 @@ class BatchPipeline(private val context: Context) {
                     addOption("--extractor-retries", "2")
                     addOption("--fragment-retries", "2")
                     addOption("--concurrent-fragments", "4")
+                    attempt.extractorArgs?.let { addOption("--extractor-args", it) }
                     addOption("-f", format)
                     addOption("--merge-output-format", "mp4")
                     addOption("--print", "after_move:filepath")
                     addOption("-o", outputTemplate)
                 }
                 log.add("Download attempt ${index + 1}/${attempts.size}")
+                log.add("Format selector: $format")
+                attempt.extractorArgs?.let { log.add("YouTube extractor fallback: $it") }
                 log.add("URL: https://www.youtube.com/watch?v=$id")
                 log.add("Request args: ${args.joinToString(" ")}")
                 log.add("Resolved output directory: ${attemptDir.absolutePath}")
@@ -296,7 +357,7 @@ class BatchPipeline(private val context: Context) {
                         .sortedByDescending { it.lastModified() }
                         .toList()
                     log.add("Matching media files: ${matchingFiles.joinToString { "${it.name} (${it.length()} bytes)" }.ifBlank { "<none>" }}")
-                    diagnostics += "Attempt ${index + 1} format='$format', exit=${response.exitCode}, dir=${attemptDir.absolutePath}, files=${matchingFiles.map { "${it.name}:${it.length()}" }}, stdout=${response.out}, stderr=${response.err}"
+                    diagnostics += "Attempt ${index + 1} format='$format', extractorArgs=${attempt.extractorArgs}, exit=${response.exitCode}, dir=${attemptDir.absolutePath}, files=${matchingFiles.map { "${it.name}:${it.length()}" }}, stdout=${response.out}, stderr=${response.err}"
                     if (response.exitCode == 0 && matchingFiles.isNotEmpty()) {
                         return@coroutineScope matchingFiles.first()
                     }
@@ -315,7 +376,7 @@ class BatchPipeline(private val context: Context) {
                     log.add("yt-dlp stderr / exception message:\n${e.message}")
                     log.add("Attempt ${index + 1} exception: $e")
                     log.add(e.stackTraceToString())
-                    diagnostics += "Attempt ${index + 1} format='$format', dir=${attemptDir.absolutePath}, stdout=${capturedOutput.joinToString("\n")}, stderr/exception=${e.message}, exception=$e"
+                    diagnostics += "Attempt ${index + 1} format='$format', extractorArgs=${attempt.extractorArgs}, dir=${attemptDir.absolutePath}, stdout=${capturedOutput.joinToString("\n")}, stderr/exception=${e.message}, exception=$e"
                 } finally {
                     startupWatchdog.cancel()
                     executionHeartbeat.cancel()
