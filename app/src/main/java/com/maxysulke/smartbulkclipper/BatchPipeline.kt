@@ -32,8 +32,9 @@ data class BatchUiState(
 )
 
 object BatchStateRepository {
-    val state = kotlinx.coroutines.flow.MutableStateFlow(BatchUiState())
-    fun update(value: BatchUiState) { state.value = value }
+    private val mutableState = kotlinx.coroutines.flow.MutableStateFlow(BatchUiState())
+    val state = mutableState.asStateFlow()
+    fun update(value: BatchUiState) { mutableState.value = value }
 }
 
 private class TailLog(private val capacity: Int = 30) {
@@ -53,7 +54,13 @@ private class WatchdogTimeoutException : Exception("Watchdog timeout: no progres
 
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
-    fun cancel() { cancelled = true }
+    @Volatile private var activeDownloadProcessId: String? = null
+    @Volatile private var activeFfmpegSessionId: Long? = null
+    fun cancel() {
+        cancelled = true
+        activeDownloadProcessId?.let { YoutubeDL.destroyProcessById(it) }
+        activeFfmpegSessionId?.let { FFmpegKit.cancel(it) }
+    }
 
     suspend fun run(batch: ParsedBatch) = withContext(Dispatchers.IO) {
         cancelled = false
@@ -121,6 +128,7 @@ class BatchPipeline(private val context: Context) {
 
     private suspend fun downloadWithWatchdog(id: String, output: File, log: TailLog) = coroutineScope {
         val processId = "smart-batch-$id-${UUID.randomUUID()}"
+        activeDownloadProcessId = processId
         val lastProgressTimestampMs = AtomicLong(SystemClock.elapsedRealtime())
         val watchdog = launch {
             while (true) {
@@ -154,6 +162,7 @@ class BatchPipeline(private val context: Context) {
         } finally {
             watchdog.cancel()
             YoutubeDL.destroyProcessById(processId)
+            if (activeDownloadProcessId == processId) activeDownloadProcessId = null
         }
     }
 
@@ -182,6 +191,7 @@ class BatchPipeline(private val context: Context) {
                     { _ -> lastProgressTimestampMs.set(SystemClock.elapsedRealtime()) }
                 )
                 sessionId = created.sessionId
+                activeFfmpegSessionId = created.sessionId
                 continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
             }
             log.add(session.allLogsAsString)
@@ -192,6 +202,7 @@ class BatchPipeline(private val context: Context) {
         } finally {
             watchdog.cancel()
             sessionId?.let { FFmpegKit.cancel(it) }
+            activeFfmpegSessionId = null
         }
     }
 
