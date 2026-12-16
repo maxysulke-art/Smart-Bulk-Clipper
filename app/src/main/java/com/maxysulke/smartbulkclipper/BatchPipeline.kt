@@ -354,10 +354,10 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 output.delete()
                 val command = buildRenderCommand(source.absolutePath, output.absolutePath, start, duration, audio, encoder)
-                log.add("FFmpeg render attempt ${index + 1}/${encoders.size}; encoder=\$encoder")
-                log.add("FFmpeg command: \$command")
+                log.add("FFmpeg render attempt ${index + 1}/${encoders.size}; encoder=$encoder")
+                log.add("FFmpeg command: $command")
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(
-                    message = if (index == 0) "Rendering…" else "Retrying render with \$encoder…",
+                    message = if (index == 0) "Rendering…" else "Retrying render with $encoder…",
                     isRunning = true
                 ))
                 val session = suspendCancellableCoroutine { continuation ->
@@ -378,20 +378,20 @@ class BatchPipeline(private val context: Context) {
                     continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
                 }
                 completedNormally = true
-                log.add("FFmpeg encoder=\$encoder return code: ${session.returnCode}")
+                log.add("FFmpeg encoder=$encoder return code: ${session.returnCode}")
                 val sessionLogs = session.allLogsAsString.orEmpty()
                 log.add(sessionLogs)
                 if (ReturnCode.isSuccess(session.returnCode) && output.isFile && output.length() > 0L) {
                     return@coroutineScope
                 }
                 output.delete()
-                val failure = "encoder=\$encoder, returnCode=${session.returnCode}, logs=\$sessionLogs"
+                val failure = "encoder=$encoder, returnCode=${session.returnCode}, logs=$sessionLogs"
                 lastFailure = failure
-                log.add("Render attempt failed: \$failure")
+                log.add("Render attempt failed: $failure")
                 if (!isEncoderUnavailable(sessionLogs)) {
-                    error("FFmpeg render failed using \$encoder: \$sessionLogs")
+                    error("FFmpeg render failed using $encoder: $sessionLogs")
                 }
-                log.add("Encoder \$encoder is unavailable on this FFmpeg build/device; trying the next compatible encoder.")
+                log.add("Encoder $encoder is unavailable on this FFmpeg build/device; trying the next compatible encoder.")
                 completedNormally = false
             }
             error("No compatible video encoder could render this clip. Last failure: ${lastFailure.orEmpty()}")
