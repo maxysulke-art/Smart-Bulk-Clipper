@@ -51,8 +51,6 @@ private class TailLog(private val capacity: Int = 120) {
     @Synchronized fun snapshot(): List<String> = lines.toList()
 }
 
-private class WatchdogTimeoutException : Exception("Watchdog timeout: no progress for 45s")
-
 private class ProgressHeartbeat {
     @Volatile var lastProgressTimestampMs: Long = SystemClock.elapsedRealtime()
 }
@@ -250,31 +248,41 @@ class BatchPipeline(private val context: Context) {
     private suspend fun renderWithWatchdog(
         source: File, output: File, start: Long, duration: Long, audio: AudioMode, log: TailLog
     ) = coroutineScope {
-        val heartbeat = ProgressHeartbeat()
+        val startedAt = SystemClock.elapsedRealtime()
+        val lastActivity = ProgressHeartbeat()
         var sessionId: Long? = null
-        val watchdog = launch {
+        var completedNormally = false
+        val executionHeartbeat = launch {
             while (true) {
-                delay(5_000L)
-                if (SystemClock.elapsedRealtime() - heartbeat.lastProgressTimestampMs > 45_000L) {
-                    sessionId?.let { FFmpegKit.cancel(it) }
-                    throw WatchdogTimeoutException()
-                }
+                delay(30_000L)
+                val elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000L
+                val quiet = (SystemClock.elapsedRealtime() - lastActivity.lastProgressTimestampMs) / 1000L
+                log.add("FFmpeg still executing: elapsed=${elapsed}s, since last callback/log=${quiet}s, outputExists=${output.exists()}, outputBytes=${output.length()}")
             }
         }
         try {
             val audioArgs = if (audio == AudioMode.MUTE) "-an" else "-c:a aac -b:a 192k"
             val command = "-y -ss $start -i ${quote(source.absolutePath)} -t $duration -vf scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920 -c:v libx264 -preset veryfast -crf 20 $audioArgs -movflags +faststart ${quote(output.absolutePath)}"
+            log.add("FFmpeg command: $command")
             val session = suspendCancellableCoroutine { continuation ->
                 val created = FFmpegKit.executeAsync(
                     command,
                     { completed -> if (continuation.isActive) continuation.resume(completed) },
-                    { entry -> log.add(entry.message) },
-                    { _ -> heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime() }
+                    { entry ->
+                        lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                        log.add(entry.message)
+                    },
+                    { stats ->
+                        lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                        log.add("FFmpeg stats: time=${stats.time}, size=${stats.size}, bitrate=${stats.bitrate}, speed=${stats.speed}")
+                    }
                 )
                 sessionId = created.sessionId
                 activeFfmpegSessionId = created.sessionId
                 continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
             }
+            completedNormally = true
+            log.add("FFmpeg return code: ${session.returnCode}")
             log.add(session.allLogsAsString)
             check(ReturnCode.isSuccess(session.returnCode)) { "FFmpeg failed with return code ${session.returnCode}: ${session.allLogsAsString}" }
         } catch (e: Exception) {
@@ -282,8 +290,8 @@ class BatchPipeline(private val context: Context) {
             log.add(e.stackTraceToString())
             throw e
         } finally {
-            watchdog.cancel()
-            sessionId?.let { FFmpegKit.cancel(it) }
+            executionHeartbeat.cancel()
+            if (!completedNormally) sessionId?.let { FFmpegKit.cancel(it) }
             activeFfmpegSessionId = null
         }
     }
