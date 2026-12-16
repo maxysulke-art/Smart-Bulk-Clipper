@@ -20,7 +20,6 @@ import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
 data class BatchUiState(
@@ -52,6 +51,10 @@ private class TailLog(private val capacity: Int = 30) {
 }
 
 private class WatchdogTimeoutException : Exception("Watchdog timeout: no progress for 45s")
+
+private class ProgressHeartbeat {
+    @Volatile var lastProgressTimestampMs: Long = SystemClock.elapsedRealtime()
+}
 
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
@@ -130,11 +133,11 @@ class BatchPipeline(private val context: Context) {
     private suspend fun downloadWithWatchdog(id: String, output: File, log: TailLog) = coroutineScope {
         val processId = "smart-batch-$id-${UUID.randomUUID()}"
         activeDownloadProcessId = processId
-        val lastProgressTimestampMs = AtomicLong(SystemClock.elapsedRealtime())
+        val heartbeat = ProgressHeartbeat()
         val watchdog = launch {
             while (true) {
                 delay(5_000L)
-                if (SystemClock.elapsedRealtime() - lastProgressTimestampMs.get() > 45_000L) {
+                if (SystemClock.elapsedRealtime() - heartbeat.lastProgressTimestampMs > 45_000L) {
                     YoutubeDL.destroyProcessById(processId)
                     throw WatchdogTimeoutException()
                 }
@@ -151,7 +154,7 @@ class BatchPipeline(private val context: Context) {
             }
             val response = withContext(Dispatchers.IO) {
                 YoutubeDL.execute(request, processId, false) { _, _, line ->
-                    lastProgressTimestampMs.set(SystemClock.elapsedRealtime())
+                    heartbeat.lastProgressTimestampMs = SystemClock.elapsedRealtime()
                     log.add(line)
                 }
             }
@@ -160,6 +163,7 @@ class BatchPipeline(private val context: Context) {
             check(response.exitCode == 0) { "yt-dlp exited with code ${response.exitCode}: ${response.err}" }
         } catch (e: Exception) {
             log.add(e.message)
+            log.add(e.cause?.message)
             throw e
         } finally {
             watchdog.cancel()
