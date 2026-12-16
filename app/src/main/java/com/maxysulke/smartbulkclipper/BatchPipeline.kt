@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
@@ -73,11 +74,18 @@ class BatchPipeline(private val context: Context) {
         val renders = File(root, "renders").apply { mkdirs() }
         val rendered = mutableListOf<File>()
         var activeLog = TailLog()
-        BatchStateRepository.update(BatchUiState("Starting", 0, batch.clips.size, isRunning = true))
+        BatchStateRepository.update(BatchUiState("Starting service...", 0, batch.clips.size, isRunning = true))
         try {
-            YoutubeDL.init(context.applicationContext)
+            BatchStateRepository.update(BatchUiState("Initializing downloader (1st run may take ~10s)...", 0, batch.clips.size, isRunning = true))
+            // Native/Python extraction can block on first launch. Bound it and make failures visible.
+            withContext(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(120_000L) {
+                    runInterruptible { YoutubeDL.getInstance().init(context.applicationContext) }
+                }
+            }
             val sourceMap = mutableMapOf<String, File>()
             batch.uniqueVideoIds.forEachIndexed { index, id ->
+                BatchStateRepository.update(BatchUiState("Downloading ${index + 1}/${batch.uniqueVideoIds.size}...", rendered.size, batch.clips.size, isRunning = true))
                 ensureNotCancelled()
                 activeLog = TailLog()
                 val source = File(sources, "$id.mp4")
@@ -98,6 +106,7 @@ class BatchPipeline(private val context: Context) {
                 ensureNotCancelled()
                 activeLog = TailLog()
                 val output = File(renders, "clip_${index + 1}.mp4")
+                BatchStateRepository.update(BatchUiState("Rendering ${index + 1}/${batch.clips.size}...", rendered.size, batch.clips.size, isRunning = true))
                 try {
                     kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, activeLog) }
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
@@ -121,9 +130,9 @@ class BatchPipeline(private val context: Context) {
             BatchStateRepository.update(BatchUiState("Batch cancelled", rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
             throw e
         } catch (e: Exception) {
-            activeLog.add(e.message)
-            activeLog.add(e.cause?.message)
-            BatchStateRepository.update(BatchUiState("Batch failed: ${e.message}", rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
+            activeLog.add(e.toString())
+            activeLog.add(e.stackTraceToString())
+            BatchStateRepository.update(BatchUiState("Failed — tap Error Log", rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
             throw e
         } finally {
             root.deleteRecursively()
@@ -165,8 +174,8 @@ class BatchPipeline(private val context: Context) {
             log.add(response.out)
             check(response.exitCode == 0) { "yt-dlp exited with code ${response.exitCode}: ${response.err}" }
         } catch (e: Exception) {
-            log.add(e.message)
-            log.add(e.cause?.message)
+            log.add(e.toString())
+            log.add(e.stackTraceToString())
             throw e
         } finally {
             watchdog.cancel()
@@ -206,7 +215,8 @@ class BatchPipeline(private val context: Context) {
             log.add(session.allLogsAsString)
             check(ReturnCode.isSuccess(session.returnCode)) { "FFmpeg failed with return code ${session.returnCode}: ${session.allLogsAsString}" }
         } catch (e: Exception) {
-            log.add(e.message)
+            log.add(e.toString())
+            log.add(e.stackTraceToString())
             throw e
         } finally {
             watchdog.cancel()
