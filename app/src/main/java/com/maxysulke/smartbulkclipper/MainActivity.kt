@@ -30,7 +30,7 @@ class MainActivity:ComponentActivity(){
   val status by BatchStateRepository.state.collectAsState();val tint=accents[accent]
   MaterialTheme(colorScheme=darkColorScheme(primary=tint,background=Color(0xFF090B10),surface=Color(0xFF141824))){
    Column(Modifier.fillMaxSize().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("SMART BULK",style=MaterialTheme.typography.headlineSmall,color=Color.White);Text("CLIPPER / CREATOR TOOLS",color=tint,style=MaterialTheme.typography.labelSmall)};Icon(Icons.Default.Movie,null,tint,Modifier.size(34.dp))}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("SMART BULK",style=MaterialTheme.typography.headlineSmall,color=Color.White);Text("CLIPPER / CREATOR TOOLS",color=tint,style=MaterialTheme.typography.labelSmall)};Icon(Icons.Default.Movie,contentDescription=null,modifier=Modifier.size(34.dp),tint=tint)}
     Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth().border(1.dp,Color.White.copy(alpha=.12f),RoundedCornerShape(24.dp))){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
       Text("BATCH PASTE",color=Color.White);Text("One clip per line · timestamps · audio mode",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
