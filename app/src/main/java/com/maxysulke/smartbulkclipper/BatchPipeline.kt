@@ -7,6 +7,7 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -142,6 +143,7 @@ class BatchPipeline(private val context: Context) {
         try {
             val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id").apply {
                 addOption("--no-playlist")
+                addOption("--newline")
                 addOption("--concurrent-fragments", "4")
                 addOption("-f", "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][ext=mp4]/best")
                 addOption("--merge-output-format", "mp4")
