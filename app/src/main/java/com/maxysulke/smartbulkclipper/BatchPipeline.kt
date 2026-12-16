@@ -272,6 +272,11 @@ class BatchPipeline(private val context: Context) {
                         return@coroutineScope matchingFiles.first()
                     }
                     diagnostics += "Attempt ${index + 1} did not produce a usable media file. Captured output: ${capturedOutput.joinToString("\n")}"
+                } catch (e: DownloadStartupStallException) {
+                    throw e
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    YoutubeDL.destroyProcessById(processId)
+                    throw IllegalStateException("yt-dlp attempt timed out after 15 minutes.", e)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
