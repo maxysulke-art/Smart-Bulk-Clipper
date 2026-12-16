@@ -101,14 +101,7 @@ class BatchPipeline(private val context: Context) {
                     val source = downloadWithWatchdog(id, sources, activeLog)
                     sourceMap[id] = source
                     BatchStateRepository.update(BatchUiState("Downloaded ${index + 1}/${batch.uniqueVideoIds.size}", rendered.size, batch.clips.size, isRunning = true))
-                } catch (e: DownloadStartupStallException) {
-                    YoutubeDL.destroyProcessById(processId)
-                    throw e
-                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                    YoutubeDL.destroyProcessById(processId)
-                    throw IllegalStateException("yt-dlp attempt timed out after 15 minutes; last output: ${capturedOutput.lastOrNull().orEmpty()}", e)
                 } catch (e: CancellationException) {
-                    YoutubeDL.destroyProcessById(processId)
                     throw e
                 } catch (e: Exception) {
                     activeLog.add(e.message)
