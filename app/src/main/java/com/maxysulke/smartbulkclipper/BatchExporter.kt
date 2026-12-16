@@ -16,13 +16,13 @@ object BatchExporter{
  }
  fun publish(context:Context,zip:File,name:String):String{
   require(zip.isFile&&zip.length()>22){"ZIP missing or empty"}
-  val values=ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/zip");if(Build.VERSION.SDK_INT>=29)put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Smart_Batch_Exports/")}
+  val values=ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/zip");if(Build.VERSION.SDK_INT>=29)put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/KLYRO_Exports/Smartly clipped/")}
   val uri=context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:error("MediaStore insert failed")
   try{
    context.contentResolver.openOutputStream(uri,"w")?.use{out->zip.inputStream().use{it.copyTo(out)}}?:error("MediaStore output stream unavailable")
    val bytes=context.contentResolver.openAssetFileDescriptor(uri,"r")?.use{it.length}?:-1L
    require(bytes==zip.length()&&bytes>0){"Saved ZIP byte mismatch: expected ${zip.length()}, got $bytes"}
-   return "Download/Smart_Batch_Exports/$name"
+   return "Download/KLYRO_Exports/Smartly clipped/$name"
   }catch(e:Exception){context.contentResolver.delete(uri,null,null);throw e}
  }
 }
