@@ -35,8 +35,10 @@ class BatchForegroundService : Service() {
                 pipeline.cancel()
                 batchJob?.cancel(CancellationException("Cancelled by user"))
                 BatchStateRepository.update(BatchUiState("Cancelling batch…", isRunning = true))
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                if (batchJob?.isActive != true) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                }
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
@@ -48,7 +50,8 @@ class BatchForegroundService : Service() {
                         val parsed = BatchParser.parse(input)
                         pipeline.run(parsed)
                     } catch (e: CancellationException) {
-                        BatchStateRepository.update(BatchUiState("Batch cancelled", isRunning = false))
+                        val current = BatchStateRepository.state.value
+                        BatchStateRepository.update(current.copy(message = "Batch cancelled", isRunning = false))
                     } catch (e: Exception) {
                         val current = BatchStateRepository.state.value
                         BatchStateRepository.update(current.copy(message = "Batch failed: ${e.message}", isRunning = false))
