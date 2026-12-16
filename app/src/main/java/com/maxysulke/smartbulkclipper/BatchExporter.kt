@@ -2,6 +2,7 @@ package com.maxysulke.smartbulkclipper
 import android.content.ContentValues
 import android.content.Context
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 import java.util.zip.ZipEntry
@@ -16,7 +17,7 @@ object BatchExporter{
  }
  fun publish(context:Context,zip:File,name:String):String{
   require(zip.isFile&&zip.length()>22){"ZIP missing or empty"}
-  val values=ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/zip");if(Build.VERSION.SDK_INT>=29)put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/KLYRO_Exports/Smartly clipped/")}
+  val values=ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"application/zip");if(Build.VERSION.SDK_INT>=29)put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS + "/KLYRO_Exports/Smartly clipped/")}
   val uri=context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:error("MediaStore insert failed")
   try{
    context.contentResolver.openOutputStream(uri,"w")?.use{out->zip.inputStream().use{it.copyTo(out)}}?:error("MediaStore output stream unavailable")
