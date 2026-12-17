@@ -229,7 +229,7 @@ class BatchPipeline(private val context: Context) {
                 BatchExporter.publish(context, zip, zip.name) { activeLog.add(it) }
             } catch (exportError: Exception) {
                 activeLog.add("Rendered ${rendered.size} / ${batch.clips.size}; ZIP export FAILED.")
-                activeLog.addAll(exportErrorLog(exportError))
+                exportErrorLog(exportError).forEach { activeLog.add(it) }
                 BatchStateRepository.update(BatchUiState(
                     "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log",
                     rendered.size,
