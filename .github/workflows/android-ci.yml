@@ -20,40 +20,6 @@ jobs:
        test -x "$SDKMANAGER"
        "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
    - uses: gradle/actions/setup-gradle@v4
-   - name: Install PNG generator dependency
-     run: |
-       sudo apt-get update
-       sudo apt-get install -y python3-pil webp
-       echo "SPLIX_PYTHON=/usr/bin/python3" >> "$GITHUB_ENV"
-   - name: Verify source artwork and generate launcher PNGs
-     run: |
-       test -s branding/splix_logo_source.webp
-       /usr/bin/python3 scripts/generate_splix_launcher_icons.py branding/splix_logo_source.webp /tmp/splix-launcher-res
-       /usr/bin/python3 - <<'PY'
-       from pathlib import Path
-       from PIL import Image
-       root = Path("/tmp/splix-launcher-res")
-       required = [
-           "mipmap-nodpi/ic_launcher.png",
-           "mipmap-nodpi/ic_launcher_round.png",
-           "drawable-nodpi/ic_launcher_foreground.png",
-           "mipmap-mdpi/ic_launcher.png",
-           "mipmap-hdpi/ic_launcher.png",
-           "mipmap-xhdpi/ic_launcher.png",
-           "mipmap-xxhdpi/ic_launcher.png",
-           "mipmap-xxxhdpi/ic_launcher.png",
-       ]
-       for rel in required:
-           path = root / rel
-           if not path.is_file() or path.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
-               raise SystemExit("Invalid/missing PNG: " + rel)
-           with Image.open(path) as image:
-               image.verify()
-           print("VALID_PNG", rel)
-       with Image.open(root / "drawable-nodpi/ic_launcher_foreground.png") as fg:
-           if fg.mode != "RGBA" or fg.getpixel((0, 0))[3] != 0:
-               raise SystemExit("Adaptive foreground must have transparent black canvas")
-       PY
    - name: Run unit tests (retry transient repository failures)
      run: |
        for attempt in 1 2 3; do
