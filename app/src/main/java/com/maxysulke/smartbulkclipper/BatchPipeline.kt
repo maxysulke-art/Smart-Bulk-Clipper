@@ -263,7 +263,8 @@ class BatchPipeline(private val context: Context) {
         } catch (e: Exception) {
             activeLog.add(e.toString())
             activeLog.add(e.stackTraceToString())
-            BatchStateRepository.update(BatchUiState("Failed — tap Error Log", rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
+            val failureMessage = if (e.message.orEmpty().contains("ZIP export failed", ignoreCase = true)) "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log" else "Failed — tap Error Log"
+            BatchStateRepository.update(BatchUiState(failureMessage, rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
             throw e
         } finally {
             root.deleteRecursively()

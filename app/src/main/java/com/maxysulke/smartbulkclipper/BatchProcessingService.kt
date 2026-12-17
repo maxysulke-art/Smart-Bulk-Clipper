@@ -68,7 +68,7 @@ class BatchProcessingService : Service() {
                         val trace = e.stackTraceToString().lineSequence().toList().takeLast(80)
                         // Keep the pipeline's yt-dlp diagnostics intact; append the service-level cause chain.
                         BatchStateRepository.update(current.copy(
-                            message = "Failed — tap Error Log",
+                            message = if (current.message.contains("export failed", ignoreCase = true)) current.message else "Failed — tap Error Log",
                             errors = (current.errors + causeDetails + trace).takeLast(120),
                             isRunning = false
                         ))
