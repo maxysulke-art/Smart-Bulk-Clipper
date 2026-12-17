@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate lossless PNG launcher resources from the finalized Splix master artwork."""
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 from PIL import Image
 
 source = Path(sys.argv[1])
@@ -9,7 +11,10 @@ output = Path(sys.argv[2])
 if not source.is_file():
     raise SystemExit(f"Splix master artwork not found: {source}")
 
-master = Image.open(source).convert("RGB")
+with tempfile.TemporaryDirectory(prefix="splix-logo-") as temp_dir:
+    decoded = Path(temp_dir) / "splix_master.png"
+    subprocess.run(["dwebp", str(source), "-o", str(decoded)], check=True)
+    master = Image.open(decoded).convert("RGB")
 if master.width != master.height or master.width < 256:
     raise SystemExit(f"Unexpected Splix master dimensions: {master.size}")
 if master.size != (512, 512):
