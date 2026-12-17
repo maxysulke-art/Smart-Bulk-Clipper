@@ -15,6 +15,9 @@ class ClipQualityTest {
   assertTrue(progress.notificationText().contains("40%"))
   assertTrue(progress.notificationText().contains("Line 7"))
  }
+ @Test fun notificationProgressIncludesCurrentClipRenderPercentage() {
+  assertEquals(50,BatchProgressSnapshot(2,5,"Line 3","Rendering",clipPercent=50).percent)
+ }
  @Test fun notificationProgressClampsInvalidCounts() {
   assertEquals(100,BatchProgressSnapshot(9,4,"Line 4","Saving").percent)
   assertEquals(0,BatchProgressSnapshot(2,0,"Line 1","Starting").percent)
