@@ -1,6 +1,7 @@
 package com.maxysulke.smartbulkclipper
 
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
@@ -150,28 +151,39 @@ class BatchPipeline(private val context: Context) {
         var activeLog = TailLog()
         BatchStateRepository.update(BatchUiState("Starting service...", 0, batch.clips.size, isRunning = true))
         try {
-            BatchStateRepository.update(BatchUiState("Initializing engine — preparing yt-dlp and bundled Python runtime…", 0, batch.clips.size, isRunning = true))
-            activeLog.add("Stage: initializing engine; first launch extracts the bundled Python runtime.")
+            val hasYoutubeSources = batch.uniqueVideoIds.any { it != BatchParser.LOCAL_SOURCE_KEY }
+            BatchStateRepository.update(BatchUiState(
+                if (hasYoutubeSources) "Initializing media engines…" else "Initializing local video renderer…",
+                0, batch.clips.size, isRunning = true
+            ))
+            activeLog.add("Stage: initializing FFmpeg; yt-dlp is only initialized when the batch contains YouTube URLs.")
             val initStartedAt = SystemClock.elapsedRealtime()
-            // Native/Python extraction can block on first launch. Bound it and make failures visible.
             try {
                 withContext(Dispatchers.IO) {
                     kotlinx.coroutines.withTimeout(120_000L) {
                         runInterruptible {
-                            // The maintained wrapper points --ffmpeg-location at libffmpeg.so.
-                            // Its optional module supplies that binary and its runtime libraries.
                             FFmpeg.getInstance().init(context.applicationContext)
-                            YoutubeDL.getInstance().init(context.applicationContext)
+                            if (hasYoutubeSources) YoutubeDL.getInstance().init(context.applicationContext)
                         }
                     }
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                throw IllegalStateException("Downloader initialization timed out after 120s", e)
+                throw IllegalStateException("Media engine initialization timed out after 120s", e)
             }
-            activeLog.add("Engine initialized in ${(SystemClock.elapsedRealtime() - initStartedAt) / 1000}s.")
-            maybeUpdateYtDlp(activeLog)
+            activeLog.add("Media engine initialized in ${(SystemClock.elapsedRealtime() - initStartedAt) / 1000}s.")
+            if (hasYoutubeSources) maybeUpdateYtDlp(activeLog)
             val sourceMap = mutableMapOf<String, File>()
-            batch.uniqueVideoIds.forEachIndexed { index, id ->
+            if (batch.uniqueVideoIds.contains(BatchParser.LOCAL_SOURCE_KEY)) {
+                val localUri = batch.localVideoUri ?: error("Local video URI missing from batch input")
+                val localCopy = File(sources, "local_source.mp4")
+                BatchStateRepository.update(BatchUiState("Copying selected local video…", 0, batch.clips.size, isRunning = true))
+                activeLog.add("Stage: stream-copying local source URI into the private batch cache.")
+                copyLocalSource(localUri, localCopy)
+                require(localCopy.isFile && localCopy.length() > 0L) { "Selected local video could not be copied or is empty" }
+                sourceMap[BatchParser.LOCAL_SOURCE_KEY] = localCopy
+                activeLog.add("Local source cached: ${localCopy.length()} bytes.")
+            }
+            batch.uniqueVideoIds.filter { it != BatchParser.LOCAL_SOURCE_KEY }.forEachIndexed { index, id ->
                 BatchStateRepository.update(BatchUiState("Resolving stream ${index + 1}/${batch.uniqueVideoIds.size}…", rendered.size, batch.clips.size, isRunning = true))
                 activeLog.add("Stage: fetching metadata/formats for video $id.")
                 ensureNotCancelled()
@@ -237,6 +249,18 @@ class BatchPipeline(private val context: Context) {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    private fun copyLocalSource(uriValue: String, destination: File) {
+        val uri = Uri.parse(uriValue)
+        val input = when (uri.scheme?.lowercase(Locale.US)) {
+            "file" -> uri.path?.let { File(it).inputStream() }
+                ?: error("Invalid local file URI")
+            "content" -> context.contentResolver.openInputStream(uri)
+                ?: error("Cannot open selected local video URI")
+            else -> error("Unsupported local video URI scheme: ${uri.scheme}")
+        }
+        input.buffered().use { source -> destination.outputStream().buffered().use { source.copyTo(it) } }
     }
 
     private fun maybeUpdateYtDlp(log: TailLog) {

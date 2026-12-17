@@ -3,6 +3,10 @@ import android.content.ClipboardManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -27,6 +31,14 @@ class MainActivity:ComponentActivity(){
  @Composable private fun Screen(){
   var input by remember{mutableStateOf("")};var accent by remember{mutableIntStateOf(0)};var preview by remember{mutableStateOf<ParsedBatch?>(null)}
   var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
+  var localVideoUri by remember{mutableStateOf<Uri?>(null)};var localVideoName by remember{mutableStateOf("")}
+  val localVideoPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+   if(uri!=null){try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}
+    localVideoUri=uri
+    localVideoName=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{c->if(c.moveToFirst())c.getString(0)else null}?:uri.lastPathSegment?.substringAfterLast('/')?:"Selected video"
+    error=""
+   }
+  }
   val status by BatchStateRepository.state.collectAsState();val tint=accents[accent]
   MaterialTheme(colorScheme=darkColorScheme(primary=tint,background=Color(0xFF090B10),surface=Color(0xFF141824))){
    Column(Modifier.fillMaxSize().statusBarsPadding().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
@@ -35,10 +47,12 @@ class MainActivity:ComponentActivity(){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
       Text("BATCH PASTE",color=Color.White);Text("One clip per line · timestamps · audio mode",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
       OutlinedTextField(input,{input=it},Modifier.fillMaxWidth().heightIn(min=145.dp),placeholder={Text("https://youtu.be/VIDEO_ID 00:12-00:18 MUTE\nhttps://youtube.com/shorts/VIDEO_ID 01:02-01:08 KEEP")},minLines=5,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=tint,unfocusedBorderColor=Color.Gray))
+      OutlinedButton(onClick={localVideoPicker.launch(arrayOf("video/*"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=tint),border=androidx.compose.foundation.BorderStroke(1.dp,tint.copy(alpha=.55f))){Icon(Icons.Default.VideoLibrary,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Pick Local Video")}
+      if(localVideoName.isNotBlank())Text("Selected: $localVideoName",color=tint,style=MaterialTheme.typography.bodySmall,maxLines=1)
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
        Button(onClick={val cm=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;input=cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp),colors=ButtonDefaults.buttonColors(containerColor=tint)){Icon(Icons.Default.ContentPaste,null,modifier=Modifier.size(16.dp));Text("Paste",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(onClick={input="";preview=null;error=""},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Delete,null,modifier=Modifier.size(16.dp));Text("Clear",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(onClick={try{preview=BatchParser.parse(input);error=""}catch(e:Exception){error=e.message.orEmpty()}},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Visibility,null,modifier=Modifier.size(16.dp));Text("Preview",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(onClick={input="";preview=null;error="";localVideoUri=null;localVideoName=""},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Delete,null,modifier=Modifier.size(16.dp));Text("Clear",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(onClick={try{preview=BatchParser.parse(input,localVideoUri?.toString());error=""}catch(e:Exception){error=e.message.orEmpty()}},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Visibility,null,modifier=Modifier.size(16.dp));Text("Preview",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
       }
      }
     }
@@ -58,12 +72,12 @@ class MainActivity:ComponentActivity(){
       Text("Rendered ${status.rendered} / ${status.total}",color=Color.LightGray)
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
-        val b=try{BatchParser.parse(input)}catch(e:Exception){error=e.message.orEmpty();return@Button}
+        val b=try{BatchParser.parse(input,localVideoUri?.toString())}catch(e:Exception){error=e.message.orEmpty();return@Button}
         BatchStateRepository.update(BatchUiState("Starting service...",0,b.clips.size,isRunning=true))
         try {
          val service=Intent(this@MainActivity,BatchProcessingService::class.java)
           .setAction(BatchProcessingService.ACTION_START)
-          .putExtra(BatchProcessingService.EXTRA_INPUT,input)
+          .putExtra(BatchProcessingService.EXTRA_INPUT,input)\n          .putExtra(BatchProcessingService.EXTRA_LOCAL_URI,localVideoUri?.toString())
          ContextCompat.startForegroundService(this@MainActivity,service)
         } catch(e:Exception) {
          val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
