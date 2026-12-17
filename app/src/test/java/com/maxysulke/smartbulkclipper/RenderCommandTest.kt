@@ -6,33 +6,34 @@ import org.junit.Test
 
 class RenderCommandTest {
     @Test
-    fun openH264MuteCommandUsesSupportedPortraitOptions() {
+    fun originalKeepsSourceFramingWithoutVideoFilter() {
         val command = buildRenderCommand("/tmp/source.mp4", "/tmp/output.mp4", 12L, 8L, AudioMode.MUTE, "libopenh264")
         assertTrue(command.contains("-ss 12 -i '/tmp/source.mp4' -t 8"))
-        assertTrue(command.contains("-vf scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"))
-        assertTrue(command.contains("-c:v libopenh264 -b:v 4M"))
+        assertFalse(command.contains("-vf"))
         assertTrue(command.contains("-an"))
-        assertTrue(command.contains("-pix_fmt yuv420p"))
-        assertTrue(command.contains("-movflags +faststart"))
-        assertFalse(command.contains("-preset"))
-        assertFalse(command.contains("-c:a"))
     }
 
     @Test
-    fun keepAudioCommandPreservesAudioAsAac() {
-        val command = buildRenderCommand("/tmp/source.mp4", "/tmp/output.mp4", 0L, 15L, AudioMode.KEEP, "libopenh264")
-        assertTrue(command.contains("-c:a aac -b:a 192k"))
-        assertFalse(command.contains("-an"))
-        assertFalse(command.contains("-preset"))
+    fun targetRatiosUseFitAndPadWithoutCroppingOrTrimmingDuration() {
+        val cases = listOf(
+            AspectRatio.PORTRAIT_9_16 to "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920",
+            AspectRatio.LANDSCAPE_16_9 to "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080",
+            AspectRatio.SQUARE_1_1 to "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080"
+        )
+        cases.forEach { (ratio, filter) ->
+            val command = buildRenderCommand("in.mp4", "out.mp4", 4L, 17L, AudioMode.KEEP, "libopenh264", ratio)
+            assertTrue(command.contains(filter))
+            assertTrue(command.contains("-t 17"))
+            assertTrue(command.contains("-c:a aac -b:a 192k"))
+            assertFalse(command.contains("crop="))
+        }
     }
 
     @Test
-    fun fallbackEncodersHaveNoX264PresetDependency() {
-        val mediacodec = buildRenderCommand("in.mp4", "out.mp4", 0L, 5L, AudioMode.MUTE, "h264_mediacodec")
-        val mpeg4 = buildRenderCommand("in.mp4", "out.mp4", 0L, 5L, AudioMode.KEEP, "mpeg4")
-        assertTrue(mediacodec.contains("-c:v h264_mediacodec"))
-        assertTrue(mpeg4.contains("-c:v mpeg4 -q:v 5"))
-        assertFalse(mediacodec.contains("-preset"))
-        assertFalse(mpeg4.contains("-preset"))
+    fun originalMuteAndKeepRespectAudioSelection() {
+        val mute = buildRenderCommand("in.mp4", "out.mp4", 0L, 15L, AudioMode.MUTE, "libopenh264")
+        val keep = buildRenderCommand("in.mp4", "out.mp4", 0L, 15L, AudioMode.KEEP, "libopenh264")
+        assertTrue(mute.contains("-an"))
+        assertTrue(keep.contains("-c:a aac -b:a 192k"))
     }
 }

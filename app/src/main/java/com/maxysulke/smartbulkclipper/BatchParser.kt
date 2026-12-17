@@ -2,12 +2,22 @@ package com.maxysulke.smartbulkclipper
 import java.net.URI
 enum class AudioMode { MUTE, KEEP }
 data class ClipSpec(val videoId:String,val sourceUrl:String,val startSeconds:Long,val endSeconds:Long,val audio:AudioMode,val lineNumber:Int)
-data class ParsedBatch(val clips:List<ClipSpec>,val uniqueVideoIds:List<String>,val localVideoUri:String?=null)
+enum class AspectRatio(val label: String) {
+ ORIGINAL("Original"), PORTRAIT_9_16("9:16"), LANDSCAPE_16_9("16:9"), SQUARE_1_1("1:1");
+ companion object { fun fromWire(value: String?): AspectRatio = values().firstOrNull { it.name == value } ?: ORIGINAL }
+}
+internal fun videoFilterFor(aspectRatio: AspectRatio): String? = when (aspectRatio) {
+ AspectRatio.ORIGINAL -> null
+ AspectRatio.PORTRAIT_9_16 -> "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black"
+ AspectRatio.LANDSCAPE_16_9 -> "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black"
+ AspectRatio.SQUARE_1_1 -> "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2:black"
+}
+data class ParsedBatch(val clips:List<ClipSpec>,val uniqueVideoIds:List<String>,val localVideoUri:String?=null,val aspectRatio: AspectRatio = AspectRatio.ORIGINAL)
 object BatchParser {
  const val LOCAL_SOURCE_KEY = "local"
  private val range=Regex("""(\d{1,2}:\d{2}(?::\d{2})?)[-–](\d{1,2}:\d{2}(?::\d{2})?)""")
  private val validId=Regex("^[A-Za-z0-9_-]{11}$")
- fun parse(input:String, localVideoUri:String?=null):ParsedBatch {
+ fun parse(input:String, localVideoUri:String?=null, aspectRatio: AspectRatio = AspectRatio.ORIGINAL):ParsedBatch {
   val clips=input.lineSequence().mapIndexedNotNull { ix, raw ->
    val line=raw.trim(); if(line.isEmpty()||line.startsWith("#")) return@mapIndexedNotNull null
    val r=range.find(line) ?: error("Line ${ix+1}: timestamp range missing")
@@ -32,7 +42,7 @@ object BatchParser {
    ClipSpec(id,sourceUrl,start,end,audio,ix+1)
   }.toList()
   require(clips.isNotEmpty()) { "No valid clips" }
-  return ParsedBatch(clips,clips.map{it.videoId}.distinct(),localVideoUri)
+  return ParsedBatch(clips,clips.map{it.videoId}.distinct(),localVideoUri,aspectRatio)
  }
  fun extractVideoId(raw:String):String?=try {
   val u=URI(raw.trim()); val host=(u.host?:return null).lowercase().removePrefix("www.")

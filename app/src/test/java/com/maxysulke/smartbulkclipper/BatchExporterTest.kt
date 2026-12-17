@@ -63,6 +63,18 @@ class BatchExporterTest {
     }
 
     @Test
+    fun verifiesDirectMp4ExportIsNonEmptyAndExactSize() {
+        assertEquals(4096L, verifyExportedMedia(4096L, 4096L))
+    }
+
+    @Test
+    fun rejectsMissingZeroByteAndMismatchedMp4Exports() {
+        assertTrue(runCatching { verifyExportedMedia(100L, 0L) }.exceptionOrNull()?.message.orEmpty().contains("zero bytes"))
+        assertTrue(runCatching { verifyExportedMedia(100L, -1L) }.isFailure)
+        assertTrue(runCatching { verifyExportedMedia(100L, 50L) }.exceptionOrNull()?.message.orEmpty().contains("size mismatch"))
+    }
+
+    @Test
     fun capturesUnderlyingIoExceptionInExportLog() {
         val failure = java.io.IOException("simulated MediaStore read failure")
         val details = exportErrorLog(failure)

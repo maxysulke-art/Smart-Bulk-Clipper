@@ -25,6 +25,13 @@ internal fun verifyExportedZip(expectedBytes: Long, readActualBytes: () -> Long)
     return actualBytes
 }
 
+internal fun verifyExportedMedia(expectedBytes: Long, actualBytes: Long): Long {
+    require(expectedBytes > 0L) { "Rendered MP4 is missing or empty (expected=$expectedBytes)" }
+    require(actualBytes > 0L) { "Exported MP4 is missing or zero bytes (actual=$actualBytes)" }
+    require(actualBytes == expectedBytes) { "Exported MP4 size mismatch: expected $expectedBytes bytes, found $actualBytes bytes" }
+    return actualBytes
+}
+
 internal fun exportErrorLog(error: Throwable): List<String> =
     listOf("ZIP export failed: ${error::class.java.simpleName}: ${error.message.orEmpty()}") +
         error.stackTraceToString().lineSequence().toList()
@@ -113,6 +120,65 @@ object BatchExporter {
                 log("Failed to remove incomplete MediaStore row $uri: $deleteError")
                 log(deleteError.stackTraceToString())
             }
+            throw e
+        }
+    }
+
+    fun publishClip(context: Context, clip: File, name: String, log: (String) -> Unit = {}): String {
+        require(clip.isFile && clip.length() > 0L) { "Rendered MP4 missing or empty before export: ${clip.absolutePath}" }
+        val expectedBytes = clip.length()
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Smart Bulk Clipper/")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        }
+        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: error("MediaStore insert returned null URI for MP4 $name")
+        log("MediaStore inserted pending MP4: $uri")
+        try {
+            val output = context.contentResolver.openOutputStream(uri, "w")
+                ?: error("MediaStore MP4 output stream unavailable for $uri")
+            output.use { stream ->
+                clip.inputStream().use { input -> input.copyTo(stream) }
+                stream.flush()
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val updated = context.contentResolver.update(uri, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+                require(updated == 1) { "MediaStore failed to publish MP4 $uri (updated rows=$updated)" }
+            }
+            val cursor = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)
+                ?: error("MediaStore query returned null cursor for MP4 $uri")
+            val querySize = cursor.use {
+                require(it.moveToFirst()) { "MediaStore query found no published MP4 row for $uri" }
+                val index = it.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                if (index >= 0 && !it.isNull(index)) it.getLong(index) else null
+            }
+            val actualBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) total += count
+                }
+                total
+            } ?: error("MediaStore verification stream unavailable for MP4 $uri")
+            verifyExportedMedia(expectedBytes, actualBytes)
+            if (querySize != null) require(querySize > 0L && querySize == actualBytes) {
+                "MediaStore MP4 _size mismatch for $uri: stream=$actualBytes, row=$querySize"
+            }
+            log("MP4 export verified: $actualBytes bytes at $uri")
+            return uri.toString()
+        } catch (e: Exception) {
+            log("MP4 export failed for $uri: $e")
+            log(e.stackTraceToString())
+            try { context.contentResolver.delete(uri, null, null) }
+            catch (cleanup: Exception) { log("Failed to remove incomplete MP4 row $uri: $cleanup") }
             throw e
         }
     }

@@ -30,6 +30,7 @@ class MainActivity:ComponentActivity(){
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{Screen()}}
  @Composable private fun Screen(){
   var input by remember{mutableStateOf("")};var accent by remember{mutableIntStateOf(0)};var preview by remember{mutableStateOf<ParsedBatch?>(null)}
+  var aspectRatio by remember{mutableStateOf(AspectRatio.ORIGINAL)};var ratioMenuExpanded by remember{mutableStateOf(false)}
   var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
   var localVideoUri by remember{mutableStateOf<Uri?>(null)};var localVideoName by remember{mutableStateOf("")}
   val localVideoPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -46,6 +47,15 @@ class MainActivity:ComponentActivity(){
     Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth().border(1.dp,Color.White.copy(alpha=.12f),RoundedCornerShape(24.dp))){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
       Text("BATCH PASTE",color=Color.White);Text("One clip per line · timestamps · audio mode",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+       Column { Text("EXPORT ASPECT RATIO",color=Color.White,style=MaterialTheme.typography.labelMedium);Text("Original keeps source framing",color=Color.LightGray,style=MaterialTheme.typography.labelSmall) }
+       Box {
+        OutlinedButton(onClick={ratioMenuExpanded=true},shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=tint)){Text(aspectRatio.label);Icon(Icons.Default.ExpandMore,null)}
+        DropdownMenu(expanded=ratioMenuExpanded,onDismissRequest={ratioMenuExpanded=false}){
+         AspectRatio.values().forEach { ratio -> DropdownMenuItem(text={Text(ratio.label)},onClick={aspectRatio=ratio;ratioMenuExpanded=false}) }
+        }
+       }
+      }
       OutlinedTextField(input,{input=it},Modifier.fillMaxWidth().heightIn(min=145.dp),placeholder={Text("https://youtu.be/VIDEO_ID 00:12-00:18 MUTE\nhttps://youtube.com/shorts/VIDEO_ID 01:02-01:08 KEEP\nlocal | 00:12-00:18 | MUTE\nlocal | 01:02-01:08 | KEEP")},minLines=5,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=tint,unfocusedBorderColor=Color.Gray))
       OutlinedButton(onClick={localVideoPicker.launch(arrayOf("video/*"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=tint),border=androidx.compose.foundation.BorderStroke(1.dp,tint.copy(alpha=.55f))){Icon(Icons.Default.VideoLibrary,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Pick Local Video")}
       if(localVideoName.isNotBlank())Text("Selected: $localVideoName",color=tint,style=MaterialTheme.typography.bodySmall,maxLines=1)
@@ -79,6 +89,7 @@ class MainActivity:ComponentActivity(){
           .setAction(BatchProcessingService.ACTION_START)
           .putExtra(BatchProcessingService.EXTRA_INPUT,input)
           .putExtra(BatchProcessingService.EXTRA_LOCAL_URI,localVideoUri?.toString())
+          .putExtra(BatchProcessingService.EXTRA_ASPECT_RATIO,aspectRatio.name)
          ContextCompat.startForegroundService(this@MainActivity,service)
         } catch(e:Exception) {
          val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
@@ -88,7 +99,15 @@ class MainActivity:ComponentActivity(){
        OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
-      status.exportPath?.let{path->Text("Saved: $path",color=tint);Button(onClick={val send=Intent(Intent.ACTION_SEND).apply{type="application/zip";putExtra(Intent.EXTRA_TEXT,path)};startActivity(Intent.createChooser(send,"Share ZIP"))}){Icon(Icons.Default.Share,null);Text("Share ZIP")}}
+      status.exportedClips.forEachIndexed { index, uri ->
+       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+        Text("MP4 clip ${index+1} saved",color=tint,style=MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick={if(!openClipInGallery(this@MainActivity,uri)) android.widget.Toast.makeText(this@MainActivity,"No gallery or video app can open this clip.",android.widget.Toast.LENGTH_LONG).show()},shape=RoundedCornerShape(12.dp)){
+         Icon(Icons.Default.PlayCircle,null);Text("View in Gallery")
+        }
+       }
+      }
+      status.exportPath?.let{path->Text("ZIP backup: $path",color=Color.LightGray,style=MaterialTheme.typography.bodySmall);Button(onClick={val send=Intent(Intent.ACTION_SEND).apply{type="application/zip";putExtra(Intent.EXTRA_TEXT,path)};startActivity(Intent.createChooser(send,"Share ZIP"))}){Icon(Icons.Default.Share,null);Text("Share ZIP")}}
      }
     }
    }

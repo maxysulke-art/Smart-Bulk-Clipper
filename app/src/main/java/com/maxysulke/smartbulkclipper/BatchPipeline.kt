@@ -32,6 +32,7 @@ data class BatchUiState(
     val total: Int = 0,
     val errors: List<String> = emptyList(),
     val exportPath: String? = null,
+    val exportedClips: List<String> = emptyList(),
     val isRunning: Boolean = false
 )
 
@@ -66,7 +67,8 @@ internal fun buildRenderCommand(
     start: Long,
     duration: Long,
     audio: AudioMode,
-    encoder: String
+    encoder: String,
+    aspectRatio: AspectRatio = AspectRatio.ORIGINAL
 ): String {
     val audioArgs = if (audio == AudioMode.MUTE) "-an" else "-c:a aac -b:a 192k"
     val videoArgs = when (encoder) {
@@ -75,9 +77,9 @@ internal fun buildRenderCommand(
         "mpeg4" -> "-c:v mpeg4 -q:v 5"
         else -> error("Unsupported render encoder: $encoder")
     }
-    val filter = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+    val filter = videoFilterFor(aspectRatio)?.let { "-vf $it " }.orEmpty()
     return "-y -ss $start -i '${sourcePath.replace("'", "'\\''")}' -t $duration " +
-        "-vf $filter -pix_fmt yuv420p $videoArgs $audioArgs -movflags +faststart " +
+        "$filter-pix_fmt yuv420p $videoArgs $audioArgs -movflags +faststart " +
         "'${outputPath.replace("'", "'\\''")}'"
 }
 
@@ -207,7 +209,7 @@ class BatchPipeline(private val context: Context) {
                 BatchStateRepository.update(BatchUiState("Rendering ${index + 1}/${batch.clips.size}…", rendered.size, batch.clips.size, isRunning = true))
                 activeLog.add("Stage: rendering clip ${index + 1}/${batch.clips.size}.")
                 try {
-                    kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, activeLog) }
+                    kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog) }
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     rendered += output
                     BatchStateRepository.update(BatchUiState("Rendered ${rendered.size} / ${batch.clips.size}", rendered.size, batch.clips.size, isRunning = true))
@@ -221,30 +223,49 @@ class BatchPipeline(private val context: Context) {
 
             require(rendered.isNotEmpty()) { "No clips rendered" }
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val exportedUris = mutableListOf<String>()
+            rendered.forEachIndexed { index, clipFile ->
+                ensureNotCancelled()
+                val clipName = "Smart_Clip_${stamp}_${(index + 1).toString().padStart(2, '0')}.mp4"
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                    message = "Exporting MP4 ${index + 1}/${rendered.size}…",
+                    rendered = rendered.size, total = batch.clips.size, isRunning = true
+                ))
+                try {
+                    val uri = BatchExporter.publishClip(context, clipFile, clipName) { activeLog.add(it) }
+                    exportedUris += uri
+                    BatchStateRepository.update(BatchStateRepository.state.value.copy(exportedClips = exportedUris.toList()))
+                } catch (exportError: Exception) {
+                    activeLog.add("MP4 export failed for clip ${index + 1}/${rendered.size}: ${exportError.message}")
+                    exportErrorLog(exportError).forEach { activeLog.add(it) }
+                    BatchStateRepository.update(BatchUiState(
+                        "Rendered ${rendered.size} / ${batch.clips.size} — MP4 export failed; tap Error Log",
+                        rendered.size, batch.clips.size, exportedClips = exportedUris.toList(),
+                        errors = activeLog.snapshot(), isRunning = false
+                    ))
+                    throw IllegalStateException("Rendered ${rendered.size} / ${batch.clips.size}, but MP4 export failed for clip ${index + 1}: ${exportError.message}", exportError)
+                }
+            }
             val zip = File(root, "Smart_Batch_$stamp.zip")
-            BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Zipping ${rendered.size} clips…", isRunning = true))
-            activeLog.add("Stage: zipping ${rendered.size} rendered clips.")
+            BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Creating ZIP backup…", isRunning = true))
+            activeLog.add("Stage: creating ZIP backup after individual MP4s were published and verified.")
             BatchExporter.createZip(rendered, zip)
             val path = try {
                 BatchExporter.publish(context, zip, zip.name) { activeLog.add(it) }
             } catch (exportError: Exception) {
-                activeLog.add("Rendered ${rendered.size} / ${batch.clips.size}; ZIP export FAILED.")
+                activeLog.add("Individual MP4 exports verified; ZIP backup export FAILED.")
                 exportErrorLog(exportError).forEach { activeLog.add(it) }
                 BatchStateRepository.update(BatchUiState(
-                    "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log",
-                    rendered.size,
-                    batch.clips.size,
-                    errors = activeLog.snapshot(),
-                    isRunning = false
+                    "MP4 clips saved; ZIP backup failed — tap Error Log",
+                    rendered.size, batch.clips.size, exportedClips = exportedUris.toList(),
+                    errors = activeLog.snapshot(), isRunning = false
                 ))
-                throw IllegalStateException("Rendered ${rendered.size} / ${batch.clips.size}, but ZIP export failed: ${exportError.message}", exportError)
+                throw IllegalStateException("MP4 clips were saved, but ZIP backup export failed: ${exportError.message}", exportError)
             }
             BatchStateRepository.update(BatchUiState(
-                "Rendered ${rendered.size} / ${batch.clips.size} — export verified",
-                rendered.size,
-                batch.clips.size,
-                exportPath = path,
-                isRunning = false
+                "Rendered ${rendered.size} / ${batch.clips.size} — MP4 exports verified",
+                rendered.size, batch.clips.size, exportPath = path,
+                exportedClips = exportedUris.toList(), isRunning = false
             ))
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             activeLog.add("Batch operation timed out: ${e.message}")
@@ -263,7 +284,7 @@ class BatchPipeline(private val context: Context) {
         } catch (e: Exception) {
             activeLog.add(e.toString())
             activeLog.add(e.stackTraceToString())
-            val failureMessage = if (e.message.orEmpty().contains("ZIP export failed", ignoreCase = true)) "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log" else "Failed — tap Error Log"
+            val failureMessage = if (e.message.orEmpty().contains("export failed", ignoreCase = true)) "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log" else "Failed — tap Error Log"
             BatchStateRepository.update(BatchUiState(failureMessage, rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
             throw e
         } finally {
@@ -462,7 +483,7 @@ class BatchPipeline(private val context: Context) {
     }
 
     private suspend fun renderWithWatchdog(
-        source: File, output: File, start: Long, duration: Long, audio: AudioMode, log: TailLog
+        source: File, output: File, start: Long, duration: Long, audio: AudioMode, aspectRatio: AspectRatio, log: TailLog
     ) = coroutineScope {
         val startedAt = SystemClock.elapsedRealtime()
         val lastActivity = ProgressHeartbeat()
@@ -482,7 +503,7 @@ class BatchPipeline(private val context: Context) {
             for ((index, encoder) in encoders.withIndex()) {
                 ensureNotCancelled()
                 output.delete()
-                val command = buildRenderCommand(source.absolutePath, output.absolutePath, start, duration, audio, encoder)
+                val command = buildRenderCommand(source.absolutePath, output.absolutePath, start, duration, audio, encoder, aspectRatio)
                 log.add("FFmpeg render attempt ${index + 1}/${encoders.size}; encoder=$encoder")
                 log.add("FFmpeg command: $command")
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(
