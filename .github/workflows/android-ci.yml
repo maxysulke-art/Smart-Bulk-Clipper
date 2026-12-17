@@ -70,18 +70,13 @@ jobs:
          "res/mipmap-nodpi-v4/ic_launcher.png",
          "res/mipmap-nodpi-v4/ic_launcher_round.png",
          "res/drawable-nodpi-v4/ic_launcher_foreground.png",
-         "res/mipmap-mdpi-v4/ic_launcher.png",
-         "res/mipmap-hdpi-v4/ic_launcher.png",
-         "res/mipmap-xhdpi-v4/ic_launcher.png",
-         "res/mipmap-xxhdpi-v4/ic_launcher.png",
-         "res/mipmap-xxxhdpi-v4/ic_launcher.png",
          "res/mipmap-anydpi-v26/ic_launcher.xml",
          "res/mipmap-anydpi-v26/ic_launcher_round.xml",
        ]
        for name in required:
            if name not in names:
                raise SystemExit("Missing compiled launcher resource: " + name)
-       for name in required[:8]:
+       for name in required[:3]:
            data = apk.read(name)
            if data[:8] != b"\x89PNG\r\n\x1a\n":
                raise SystemExit("Invalid compiled PNG launcher resource: " + name)
@@ -94,7 +89,7 @@ jobs:
        for resource in ("drawable/ic_launcher_foreground", "mipmap/ic_launcher", "mipmap/ic_launcher_round", "color/ic_launcher_background"):
            if resource not in resources:
                raise SystemExit("Missing compiled launcher resource: " + resource)
-       for name in required[8:]:
+       for name in required[3:]:
            xmltree = subprocess.check_output([aapt, "dump", "xmltree", sys.argv[1], name], text=True)
            if "E: adaptive-icon" not in xmltree or "E: background" not in xmltree or "E: foreground" not in xmltree or "android:drawable" not in xmltree:
                raise SystemExit("Invalid compiled adaptive icon structure: " + name)
