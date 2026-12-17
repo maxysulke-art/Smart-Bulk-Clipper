@@ -1,13 +1,14 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
 
 val generatedSplixLauncherRes = layout.buildDirectory.dir("generated/res/splixLauncherIcons/main")
+val splixPython = providers.environmentVariable("SPLIX_PYTHON").orElse("python3")
 val generateSplixLauncherIcons = tasks.register<Exec>("generateSplixLauncherIcons") {
     val masterArtwork = rootProject.file("branding/splix_logo_source.webp")
     val generator = rootProject.file("scripts/generate_splix_launcher_icons.py")
     inputs.file(masterArtwork)
     inputs.file(generator)
     outputs.dir(generatedSplixLauncherRes)
-    commandLine("python3", generator.absolutePath, masterArtwork.absolutePath, generatedSplixLauncherRes.get().asFile.absolutePath)
+    commandLine(splixPython.get(), generator.absolutePath, masterArtwork.absolutePath, generatedSplixLauncherRes.get().asFile.absolutePath)
 }
 
 android {
