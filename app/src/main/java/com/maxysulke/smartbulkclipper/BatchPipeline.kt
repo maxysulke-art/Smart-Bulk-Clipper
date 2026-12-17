@@ -36,7 +36,8 @@ data class BatchUiState(
     val warnings: List<String> = emptyList(),
     val skippedSummary: String? = null,
     val isRunning: Boolean = false,
-    val currentClipLabel: String? = null
+    val currentClipLabel: String? = null,
+    val processed: Int = 0
 )
 
 object BatchStateRepository {
@@ -242,7 +243,7 @@ class BatchPipeline(private val context: Context) {
                 val label = "Line ${clip.lineNumber}"
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(
                     message = "Rendering clip ${index + 1}/${validation.accepted.size}…",
-                    rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, isRunning = true
+                    rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index, isRunning = true
                 ))
                 activeLog.add("Stage: rendering clip ${index + 1}/${validation.accepted.size} (input line ${clip.lineNumber}).")
                 try {
@@ -254,14 +255,14 @@ class BatchPipeline(private val context: Context) {
                     val clipName = "Smart_Clip_${stamp}_${rendered.size.toString().padStart(2, '0')}.mp4"
                     BatchStateRepository.update(BatchStateRepository.state.value.copy(
                         message = "Saving completed clip ${rendered.size}/${validation.accepted.size}…",
-                        rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, isRunning = true
+                        rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index + 1, isRunning = true
                     ))
                     val uri = BatchExporter.publishClip(context, output, clipName) { activeLog.add(it) }
                     exportedUris += uri
                     BatchStateRepository.update(BatchStateRepository.state.value.copy(
                         message = "Saved ${exportedUris.size}/${validation.accepted.size} clips",
                         rendered = rendered.size, total = validation.accepted.size, exportedClips = exportedUris.toList(),
-                        currentClipLabel = label, isRunning = true
+                        currentClipLabel = label, processed = index + 1, isRunning = true
                     ))
                 } catch (e: SkipCurrentClipException) {
                     output.delete()
@@ -272,7 +273,7 @@ class BatchPipeline(private val context: Context) {
                     BatchStateRepository.update(current.copy(
                         message = "Skipped clip ${index + 1}/${validation.accepted.size} · ${exportedUris.size} saved",
                         rendered = rendered.size, total = validation.accepted.size, exportedClips = exportedUris.toList(),
-                        errors = (current.errors + note).takeLast(120), currentClipLabel = label, isRunning = true
+                        errors = (current.errors + note).takeLast(120), currentClipLabel = label, processed = index + 1, isRunning = true
                     ))
                 } catch (e: CancellationException) {
                     throw e
@@ -328,7 +329,7 @@ class BatchPipeline(private val context: Context) {
             val failureMessage = if (e.message.orEmpty().contains("export failed", ignoreCase = true)) "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log" else "Failed — tap Error Log"
             val current = BatchStateRepository.state.value
             BatchStateRepository.update(current.copy(
-                message = if (exportedUris.isNotEmpty()) "Partial success — ${exportedUris.size} clip(s) saved; tap Error Log" else failureMessage,
+                message = if (shouldPreservePartialExports(exportedUris)) "Partial success — ${exportedUris.size} clip(s) saved; tap Error Log" else failureMessage,
                 rendered = rendered.size, total = batch.clips.size, exportedClips = exportedUris.toList(),
                 errors = (current.errors + activeLog.snapshot()).takeLast(120), isRunning = false
             ))
