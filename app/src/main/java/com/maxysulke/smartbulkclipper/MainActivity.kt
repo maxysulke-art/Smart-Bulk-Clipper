@@ -8,6 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.VideoView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -34,6 +39,8 @@ class MainActivity:ComponentActivity(){
  @Composable private fun Screen(){
   var input by remember{mutableStateOf("")};var accent by remember{mutableIntStateOf(0)};var preview by remember{mutableStateOf<ParsedBatch?>(null)}
   var aspectRatio by remember{mutableStateOf(AspectRatio.ORIGINAL)};var ratioMenuExpanded by remember{mutableStateOf(false)}
+  var preRoll by remember{mutableIntStateOf(0)};var postRoll by remember{mutableIntStateOf(0)}
+  var playingUri by remember{mutableStateOf<String?>(null)}
   var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
   var localVideoUri by remember{mutableStateOf<Uri?>(null)};var localVideoName by remember{mutableStateOf("")}
   val legacyStoragePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -62,13 +69,18 @@ class MainActivity:ComponentActivity(){
         }
        }
       }
+      Text("TRIM BUFFER · PRE-ROLL / POST-ROLL",color=Color.White,style=MaterialTheme.typography.labelMedium)
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+       Column(Modifier.weight(1f)){Text("Pre-roll",color=Color.LightGray,style=MaterialTheme.typography.labelSmall);Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){(0..2).forEach{v->FilterChip(selected=preRoll==v,onClick={preRoll=v},label={Text("+${v}s")})}}}
+       Column(Modifier.weight(1f)){Text("Post-roll",color=Color.LightGray,style=MaterialTheme.typography.labelSmall);Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){(0..2).forEach{v->FilterChip(selected=postRoll==v,onClick={postRoll=v},label={Text("+${v}s")})}}}
+      }
       OutlinedTextField(input,{input=it},Modifier.fillMaxWidth().heightIn(min=145.dp),placeholder={Text("https://youtu.be/VIDEO_ID 00:12-00:18 MUTE\nhttps://youtube.com/shorts/VIDEO_ID 01:02-01:08 KEEP\nlocal | 00:12-00:18 | MUTE\nlocal | 01:02-01:08 | KEEP")},minLines=5,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=tint,unfocusedBorderColor=Color.Gray))
       OutlinedButton(onClick={localVideoPicker.launch(arrayOf("video/*"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=tint),border=androidx.compose.foundation.BorderStroke(1.dp,tint.copy(alpha=.55f))){Icon(Icons.Default.VideoLibrary,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Pick Local Video")}
       if(localVideoName.isNotBlank())Text("Selected: $localVideoName",color=tint,style=MaterialTheme.typography.bodySmall,maxLines=1)
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
        Button(onClick={val cm=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;input=cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp),colors=ButtonDefaults.buttonColors(containerColor=tint)){Icon(Icons.Default.ContentPaste,null,modifier=Modifier.size(16.dp));Text("Paste",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
        OutlinedButton(onClick={input="";preview=null;error="";localVideoUri=null;localVideoName=""},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Delete,null,modifier=Modifier.size(16.dp));Text("Clear",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(onClick={try{preview=BatchParser.parse(input,localVideoUri?.toString());error=""}catch(e:Exception){error=e.message.orEmpty()}},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Visibility,null,modifier=Modifier.size(16.dp));Text("Preview",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(onClick={try{preview=BatchParser.parse(input,localVideoUri?.toString(),aspectRatio,preRoll,postRoll);error=""}catch(e:Exception){error=e.message.orEmpty()}},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Visibility,null,modifier=Modifier.size(16.dp));Text("Preview",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
       }
      }
     }
@@ -79,7 +91,10 @@ class MainActivity:ComponentActivity(){
       Text("OBSIDIAN · FROSTED GLASS · 1080 × 1920",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
      }
     }
-    preview?.let{Text("Preview: ${it.uniqueVideoIds.size} unique videos · ${it.clips.size} clips",color=tint)}
+    preview?.let{parsed->
+     Text("Preview: ${parsed.uniqueVideoIds.size} unique videos · ${parsed.clips.size} clips",color=tint)
+     analyzeClipBatch(parsed.clips).messages.forEach{Text("⚠ $it",color=Color(0xFFFBBF24),style=MaterialTheme.typography.bodySmall)}
+    }
     if(error.isNotBlank())Text(error,color=Color(0xFFF87171))
     Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp)){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -89,7 +104,7 @@ class MainActivity:ComponentActivity(){
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
         if(Build.VERSION.SDK_INT<29 && ContextCompat.checkSelfPermission(this@MainActivity,Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);return@Button}
-        val b=try{BatchParser.parse(input,localVideoUri?.toString())}catch(e:Exception){error=e.message.orEmpty();return@Button}
+        val b=try{BatchParser.parse(input,localVideoUri?.toString(),aspectRatio,preRoll,postRoll)}catch(e:Exception){error=e.message.orEmpty();return@Button}
         BatchStateRepository.update(BatchUiState("Starting service...",0,b.clips.size,isRunning=true))
         try {
          val service=Intent(this@MainActivity,BatchProcessingService::class.java)
@@ -97,6 +112,8 @@ class MainActivity:ComponentActivity(){
           .putExtra(BatchProcessingService.EXTRA_INPUT,input)
           .putExtra(BatchProcessingService.EXTRA_LOCAL_URI,localVideoUri?.toString())
           .putExtra(BatchProcessingService.EXTRA_ASPECT_RATIO,aspectRatio.name)
+          .putExtra(BatchProcessingService.EXTRA_PRE_ROLL,preRoll)
+          .putExtra(BatchProcessingService.EXTRA_POST_ROLL,postRoll)
          ContextCompat.startForegroundService(this@MainActivity,service)
         } catch(e:Exception) {
          val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
@@ -106,17 +123,36 @@ class MainActivity:ComponentActivity(){
        OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
+      status.warnings.forEach{Text("⚠ $it",color=Color(0xFFFBBF24),style=MaterialTheme.typography.bodySmall)}
+      status.skippedSummary?.let{Text(it,color=Color(0xFFFCA5A5),style=MaterialTheme.typography.bodySmall)}
       status.exportedClips.forEachIndexed { index, uri ->
        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
         Text("MP4 clip ${index+1} saved",color=tint,style=MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick={if(!openClipInGallery(this@MainActivity,uri)) android.widget.Toast.makeText(this@MainActivity,"No gallery or video app can open this clip.",android.widget.Toast.LENGTH_LONG).show()},shape=RoundedCornerShape(12.dp)){
-         Icon(Icons.Default.PlayCircle,null);Text("View in Gallery")
+        Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+         OutlinedButton(onClick={playingUri=previewUriOrNull(uri)},shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)){Icon(Icons.Default.PlayCircle,null);Text("Preview")}
+         OutlinedButton(onClick={if(!openClipInGallery(this@MainActivity,uri)) android.widget.Toast.makeText(this@MainActivity,"No gallery or video app can open this clip.",android.widget.Toast.LENGTH_LONG).show()},shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)){Icon(Icons.Default.VideoLibrary,null);Text("Gallery")}
         }
        }
       }
       status.exportPath?.let{path->Text("ZIP backup: $path",color=Color.LightGray,style=MaterialTheme.typography.bodySmall);Button(onClick={val send=Intent(Intent.ACTION_SEND).apply{type="application/zip";putExtra(Intent.EXTRA_TEXT,path)};startActivity(Intent.createChooser(send,"Share ZIP"))}){Icon(Icons.Default.Share,null);Text("Share ZIP")}}
      }
     }
+   }
+   playingUri?.let{uri->
+    AlertDialog(onDismissRequest={playingUri=null},confirmButton={TextButton(onClick={playingUri=null}){Text("Close")}},title={Text("Clip Preview")},text={
+     val videoView=remember(uri){VideoView(this@MainActivity)}
+     var prepared by remember(uri){mutableStateOf(false)}
+     DisposableEffect(videoView){
+      val observer=LifecycleEventObserver{_,event->
+       when(event){Lifecycle.Event.ON_PAUSE->videoView.pause();Lifecycle.Event.ON_RESUME->{if(prepared)videoView.start()};else->Unit}
+      }
+      this@MainActivity.lifecycle.addObserver(observer)
+      onDispose{this@MainActivity.lifecycle.removeObserver(observer);videoView.stopPlayback()}
+     }
+     AndroidView(factory={videoView},modifier=Modifier.fillMaxWidth().height(230.dp),update={view->
+      if(view.tag!=uri){view.tag=uri;view.setVideoURI(Uri.parse(uri));view.setOnPreparedListener{player->prepared=true;player.isLooping=true;if(this@MainActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))view.start()}}
+     })
+    })
    }
    if(showLog)AlertDialog(
     onDismissRequest={showLog=false},

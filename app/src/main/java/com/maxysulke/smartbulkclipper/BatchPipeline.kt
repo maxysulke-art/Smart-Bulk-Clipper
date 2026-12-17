@@ -33,6 +33,8 @@ data class BatchUiState(
     val errors: List<String> = emptyList(),
     val exportPath: String? = null,
     val exportedClips: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val skippedSummary: String? = null,
     val isRunning: Boolean = false
 )
 
@@ -202,17 +204,35 @@ class BatchPipeline(private val context: Context) {
                 }
             }
 
-            batch.clips.forEachIndexed { index, clip ->
+            val durationByVideoId = sourceMap.mapValues { (_, file) -> readVideoDurationMillis(file) }
+            val warnings = analyzeClipBatch(batch.clips).messages
+            val validation = validateClipsAgainstDuration(batch.clips, durationByVideoId)
+            val skippedSummary = validation.skipped.takeIf { it.isNotEmpty() }?.joinToString(
+                prefix = "Skipped ${it.size} clip(s): ", separator = "; "
+            ) { "line ${it.lineNumber} — ${it.reason}" }
+            warnings.forEach { activeLog.add("Warning: $it") }
+            validation.skipped.forEach { activeLog.add("Skipped line ${it.lineNumber}: ${it.reason}") }
+            if (validation.skipped.isNotEmpty()) {
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                    message = "Skipped ${validation.skipped.size} invalid/out-of-range clip(s); continuing with ${validation.accepted.size}.",
+                    warnings = warnings, skippedSummary = skippedSummary, rendered = 0,
+                    total = batch.clips.size, isRunning = true
+                ))
+            } else if (warnings.isNotEmpty()) {
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(warnings = warnings))
+            }
+            require(validation.accepted.isNotEmpty()) { skippedSummary ?: "No clips remain after timestamp and source-duration validation." }
+            validation.accepted.forEachIndexed { index, clip ->
                 ensureNotCancelled()
                 activeLog = TailLog()
                 val output = File(renders, "clip_${index + 1}.mp4")
-                BatchStateRepository.update(BatchUiState("Rendering ${index + 1}/${batch.clips.size}…", rendered.size, batch.clips.size, isRunning = true))
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Rendering ${index + 1}/${validation.accepted.size}…", rendered = rendered.size, total = validation.accepted.size, isRunning = true))
                 activeLog.add("Stage: rendering clip ${index + 1}/${batch.clips.size}.")
                 try {
                     kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog) }
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     rendered += output
-                    BatchStateRepository.update(BatchUiState("Rendered ${rendered.size} / ${batch.clips.size}", rendered.size, batch.clips.size, isRunning = true))
+                    BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Rendered ${rendered.size} / ${validation.accepted.size}", rendered = rendered.size, total = validation.accepted.size, isRunning = true))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -263,9 +283,9 @@ class BatchPipeline(private val context: Context) {
                 throw IllegalStateException("MP4 clips were saved, but ZIP backup export failed: ${exportError.message}", exportError)
             }
             BatchStateRepository.update(BatchUiState(
-                "Rendered ${rendered.size} / ${batch.clips.size} — MP4 exports verified",
-                rendered.size, batch.clips.size, exportPath = path,
-                exportedClips = exportedUris.toList(), isRunning = false
+                "Rendered ${rendered.size} / ${validation.accepted.size} — MP4 exports verified",
+                rendered.size, validation.accepted.size, exportPath = path,
+                exportedClips = exportedUris.toList(), warnings = warnings, skippedSummary = skippedSummary, isRunning = false
             ))
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             activeLog.add("Batch operation timed out: ${e.message}")
@@ -292,6 +312,18 @@ class BatchPipeline(private val context: Context) {
             throw e
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    private fun readVideoDurationMillis(file: File): Long {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            try { retriever.release() } catch (_: Exception) { }
         }
     }
 

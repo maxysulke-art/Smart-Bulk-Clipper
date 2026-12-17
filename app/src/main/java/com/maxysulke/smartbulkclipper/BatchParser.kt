@@ -12,12 +12,13 @@ internal fun videoFilterFor(aspectRatio: AspectRatio): String? = when (aspectRat
  AspectRatio.LANDSCAPE_16_9 -> "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black"
  AspectRatio.SQUARE_1_1 -> "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2:black"
 }
-data class ParsedBatch(val clips:List<ClipSpec>,val uniqueVideoIds:List<String>,val localVideoUri:String?=null,val aspectRatio: AspectRatio = AspectRatio.ORIGINAL)
+data class ParsedBatch(val clips:List<ClipSpec>,val uniqueVideoIds:List<String>,val localVideoUri:String?=null,val aspectRatio: AspectRatio = AspectRatio.ORIGINAL,val preRollSeconds:Int=0,val postRollSeconds:Int=0)
 object BatchParser {
  const val LOCAL_SOURCE_KEY = "local"
  private val range=Regex("""(\d{1,2}:\d{2}(?::\d{2})?)[-–](\d{1,2}:\d{2}(?::\d{2})?)""")
  private val validId=Regex("^[A-Za-z0-9_-]{11}$")
- fun parse(input:String, localVideoUri:String?=null, aspectRatio: AspectRatio = AspectRatio.ORIGINAL):ParsedBatch {
+ fun parse(input:String, localVideoUri:String?=null, aspectRatio: AspectRatio = AspectRatio.ORIGINAL, preRollSeconds:Int=0, postRollSeconds:Int=0):ParsedBatch {
+  require(preRollSeconds in 0..2 && postRollSeconds in 0..2) { "Trim buffers must be between 0s and 2s" }
   val clips=input.lineSequence().mapIndexedNotNull { ix, raw ->
    val line=raw.trim(); if(line.isEmpty()||line.startsWith("#")) return@mapIndexedNotNull null
    val r=range.find(line) ?: error("Line ${ix+1}: timestamp range missing")
@@ -35,14 +36,14 @@ object BatchParser {
     id=extractVideoId(url) ?: error("Line ${ix+1}: invalid YouTube URL/video ID")
     sourceUrl="https://www.youtube.com/watch?v=$id"
    }
-   val start=parseTime(r.groupValues[1]); val end=parseTime(r.groupValues[2])
-   require(end>start) { "Line ${ix+1}: end must be after start" }
+   val rawStart=parseTime(r.groupValues[1]); val rawEnd=parseTime(r.groupValues[2])
+   val (start,end)=applyTrimBuffer(rawStart,rawEnd,preRollSeconds,postRollSeconds)
    val flag=line.substring(r.range.last+1).trim().trimStart('|').trim().uppercase().split(Regex("\\s+")).lastOrNull()
    val audio=when(flag) { "KEEP"->AudioMode.KEEP; "MUTE","",null->AudioMode.MUTE; else->error("Line ${ix+1}: audio flag must be MUTE or KEEP") }
    ClipSpec(id,sourceUrl,start,end,audio,ix+1)
   }.toList()
   require(clips.isNotEmpty()) { "No valid clips" }
-  return ParsedBatch(clips,clips.map{it.videoId}.distinct(),localVideoUri,aspectRatio)
+  return ParsedBatch(clips,clips.map{it.videoId}.distinct(),localVideoUri,aspectRatio,preRollSeconds,postRollSeconds)
  }
  fun extractVideoId(raw:String):String?=try {
   val u=URI(raw.trim()); val host=(u.host?:return null).lowercase().removePrefix("www.")

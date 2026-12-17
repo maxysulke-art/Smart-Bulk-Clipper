@@ -54,7 +54,7 @@ class BatchProcessingService : Service() {
                 batchJob = serviceScope.launch {
                     try {
                         val localUri = intent?.getStringExtra(EXTRA_LOCAL_URI)
-                        val parsed = BatchParser.parse(input, localUri, AspectRatio.fromWire(intent?.getStringExtra(EXTRA_ASPECT_RATIO)))
+                        val parsed = BatchParser.parse(input, localUri, AspectRatio.fromWire(intent?.getStringExtra(EXTRA_ASPECT_RATIO)), intent?.getIntExtra(EXTRA_PRE_ROLL, 0) ?: 0, intent?.getIntExtra(EXTRA_POST_ROLL, 0) ?: 0)
                         BatchStateRepository.update(BatchUiState("Starting service...", 0, parsed.clips.size, isRunning = true))
                         pipeline.run(parsed)
                     } catch (e: CancellationException) {
@@ -128,6 +128,8 @@ class BatchProcessingService : Service() {
         const val EXTRA_INPUT = "batch_input"
         const val EXTRA_LOCAL_URI = "batch_local_video_uri"
         const val EXTRA_ASPECT_RATIO = "batch_aspect_ratio"
+        const val EXTRA_PRE_ROLL = "batch_pre_roll_seconds"
+        const val EXTRA_POST_ROLL = "batch_post_roll_seconds"
         private const val CHANNEL_ID = "smart_batch_processing"
         private const val NOTIFICATION_ID = 12
     }
