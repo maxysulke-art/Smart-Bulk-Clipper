@@ -308,7 +308,7 @@ class BatchPipeline(private val context: Context) {
                 BatchStateRepository.update(BatchUiState(
                     "MP4 clips saved; ZIP backup failed — tap Error Log",
                     rendered.size, validation.accepted.size, exportedClips = exportedUris.toList(), processed = validation.accepted.size,
-                    warnings = warnings, skippedSummary = skippedSummary, processed = validation.accepted.size,
+                    warnings = warnings, skippedSummary = skippedSummary,
                     errors = activeLog.snapshot(), isRunning = false
                 ))
                 throw IllegalStateException("MP4 clips were saved, but ZIP backup export failed: ${exportError.message}", exportError)
