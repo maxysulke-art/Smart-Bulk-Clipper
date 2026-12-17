@@ -40,7 +40,7 @@ data class BatchUiState(
     val processed: Int = 0,
     val clipProgressPercent: Int = 0
 ) {
-    val progressPercent: Int get() = if (total <= 0) 0 else ((processed.coerceIn(0, total) * 100 + clipProgressPercent.coerceIn(0, 99)) / total).coerceIn(0, 100)
+    val progressPercent: Int get() = BatchProgressSnapshot(processed, total, currentClipLabel.orEmpty(), message, clipProgressPercent).percent
 }
 
 object BatchStateRepository {
