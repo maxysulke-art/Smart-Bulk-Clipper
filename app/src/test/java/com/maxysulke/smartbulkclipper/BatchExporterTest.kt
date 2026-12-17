@@ -38,5 +38,44 @@ class BatchExporterTest {
         } catch (expected: IllegalArgumentException) {
             assertTrue(expected.message.orEmpty().contains("No rendered clips"))
         }
+    } 
+    @Test
+    fun verifiesOnlyNonEmptyMatchingExportBytes() {
+        assertEquals(128L, verifyExportedZip(128L) { 128L })
     }
+
+    @Test
+    fun rejectsMissingExport() {
+        val error = runCatching { verifyExportedZip(128L) { -1L } }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("missing or zero bytes"))
+    }
+
+    @Test
+    fun rejectsZeroByteExport() {
+        val error = runCatching { verifyExportedZip(128L) { 0L } }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("zero bytes"))
+    }
+
+    @Test
+    fun rejectsExportSizeMismatch() {
+        val error = runCatching { verifyExportedZip(128L) { 64L } }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("size mismatch"))
+    }
+
+    @Test
+    fun capturesUnderlyingIoExceptionInExportLog() {
+        val failure = java.io.IOException("simulated MediaStore read failure")
+        val details = exportErrorLog(failure)
+        assertTrue(details.first().contains("IOException"))
+        assertTrue(details.first().contains("simulated MediaStore read failure"))
+        assertTrue(details.any { it.contains("BatchExporterTest") })
+    }
+
+    @Test
+    fun verificationPropagatesReadExceptions() {
+        val failure = java.io.IOException("descriptor read failed")
+        val actual = runCatching { verifyExportedZip(128L) { throw failure } }.exceptionOrNull()
+        assertTrue(actual === failure)
+    }
+
 }
