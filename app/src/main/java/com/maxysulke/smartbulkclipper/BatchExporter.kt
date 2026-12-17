@@ -63,7 +63,7 @@ object BatchExporter {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
             if (Build.VERSION.SDK_INT >= 29) {
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Splix Exports/Smartly clipped/${sanitizeVideoName(folderName)}/")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, videoExportRelativePath(folderName))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         }

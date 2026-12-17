@@ -33,6 +33,9 @@ internal fun clipFileName(
 internal fun exportFolderPath(videoName: String): String =
     "Download/Splix Exports/Smartly clipped/${sanitizeVideoName(videoName)}/"
 
+internal fun videoExportRelativePath(videoName: String): String =
+    "Movies/Splix Exports/Smartly clipped/${sanitizeVideoName(videoName)}/"
+
 internal fun estimateOutputMegabytes(
     clips: List<ClipSpec>,
     aspectRatio: AspectRatio = AspectRatio.ORIGINAL,

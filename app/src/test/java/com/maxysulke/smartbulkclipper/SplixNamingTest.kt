@@ -21,6 +21,10 @@ class SplixNamingTest {
         assertEquals("Download/Splix Exports/Smartly clipped/Dream_Car/", exportFolderPath("Dream Car"))
     }
 
+    @Test fun individualVideoExportUsesAllowedMoviesDirectoryAndSanitizedAutoFolder() {
+        assertEquals("Movies/Splix Exports/Smartly clipped/Dream_Car/", videoExportRelativePath("Dream Car"))
+    }
+
     @Test fun estimatesSizeFromTotalDurationAndAudioMode() {
         val clips = listOf(
             ClipSpec("local", "local", 0, 10, AudioMode.MUTE, 1),
