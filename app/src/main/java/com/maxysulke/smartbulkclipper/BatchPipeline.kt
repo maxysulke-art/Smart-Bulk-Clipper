@@ -145,8 +145,9 @@ class BatchPipeline(private val context: Context) {
     @Volatile private var activeDownloadProcessId: String? = null
     @Volatile private var activeFfmpegSessionId: Long? = null
     @Volatile private var skipRequested = false
+    @Volatile private var currentClipInProgress = false
     fun skipCurrentClip(): Boolean {
-        if (activeFfmpegSessionId == null) return false
+        if (!currentClipInProgress) return false
         skipRequested = true
         activeFfmpegSessionId?.let { FFmpegKit.cancel(it) }
         return true
@@ -160,6 +161,7 @@ class BatchPipeline(private val context: Context) {
     suspend fun run(batch: ParsedBatch) = withContext(Dispatchers.IO) {
         cancelled = false
         skipRequested = false
+        cleanStaleBatchCache()
         val root = File(context.cacheDir, "batches/${UUID.randomUUID()}").apply { mkdirs() }
         val sources = File(root, "sources").apply { mkdirs() }
         val renders = File(root, "renders").apply { mkdirs() }
@@ -246,6 +248,7 @@ class BatchPipeline(private val context: Context) {
                     rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index, isRunning = true
                 ))
                 activeLog.add("Stage: rendering clip ${index + 1}/${validation.accepted.size} (input line ${clip.lineNumber}).")
+                currentClipInProgress = true
                 try {
                     kotlinx.coroutines.withTimeout(10 * 60 * 1000L) {
                         renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog)
@@ -281,6 +284,8 @@ class BatchPipeline(private val context: Context) {
                     output.delete()
                     activeLog.add("Render/export failed for input line ${clip.lineNumber}: ${e.message}")
                     throw IllegalStateException("Clip failed on input line ${clip.lineNumber}; ${exportedUris.size} earlier MP4 clip(s) remain saved. ${e.message}", e)
+                } finally {
+                    currentClipInProgress = false
                 }
             }
 
@@ -297,7 +302,7 @@ class BatchPipeline(private val context: Context) {
                 exportErrorLog(exportError).forEach { activeLog.add(it) }
                 BatchStateRepository.update(BatchUiState(
                     "MP4 clips saved; ZIP backup failed — tap Error Log",
-                    rendered.size, validation.accepted.size, exportedClips = exportedUris.toList(),
+                    rendered.size, validation.accepted.size, exportedClips = exportedUris.toList(), processed = validation.accepted.size,
                     warnings = warnings, skippedSummary = skippedSummary,
                     errors = activeLog.snapshot(), isRunning = false
                 ))
@@ -306,7 +311,7 @@ class BatchPipeline(private val context: Context) {
             BatchStateRepository.update(BatchUiState(
                 "Saved ${exportedUris.size} / ${validation.accepted.size} clips — MP4 exports verified",
                 rendered.size, validation.accepted.size, exportPath = path,
-                exportedClips = exportedUris.toList(), warnings = warnings, skippedSummary = skippedSummary, isRunning = false
+                exportedClips = exportedUris.toList(), warnings = warnings, skippedSummary = skippedSummary, processed = validation.accepted.size, isRunning = false
             ))
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             activeLog.add("Batch operation timed out: ${e.message}")
@@ -337,6 +342,12 @@ class BatchPipeline(private val context: Context) {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    private fun cleanStaleBatchCache() {
+        val batches = File(context.cacheDir, "batches")
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        batches.listFiles()?.filter { it.isDirectory && it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
     }
 
     private fun readVideoDurationMillis(file: File): Long {
@@ -584,6 +595,7 @@ class BatchPipeline(private val context: Context) {
                     )
                     sessionId = created.sessionId
                     activeFfmpegSessionId = created.sessionId
+                    if (skipRequested) FFmpegKit.cancel(created.sessionId)
                     continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
                 }
                 if (skipRequested) {
