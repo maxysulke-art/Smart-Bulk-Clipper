@@ -54,6 +54,11 @@ class MainActivity:ComponentActivity(){
    }
   }
   val status by BatchStateRepository.state.collectAsState();val tint=accents[accent]
+  DisposableEffect(status.isRunning) {
+   if(status.isRunning) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+   else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+   onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+  }
   MaterialTheme(colorScheme=darkColorScheme(primary=tint,background=Color(0xFF090B10),surface=Color(0xFF141824))){
    Column(Modifier.fillMaxSize().statusBarsPadding().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("SMART BULK",style=MaterialTheme.typography.headlineSmall,color=Color.White);Text("CLIPPER / CREATOR TOOLS",color=tint,style=MaterialTheme.typography.labelSmall)};Icon(Icons.Default.Movie,contentDescription=null,modifier=Modifier.size(34.dp),tint=tint)}
@@ -101,6 +106,7 @@ class MainActivity:ComponentActivity(){
       Text(status.message,color=Color.White)
       LinearProgressIndicator(progress={if(status.total==0)0f else status.rendered.toFloat()/status.total},Modifier.fillMaxWidth(),color=tint)
       Text("Rendered ${status.rendered} / ${status.total}",color=Color.LightGray)
+      status.currentClipLabel?.let { Text("Current: $it",color=tint,style=MaterialTheme.typography.bodySmall) }
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
         if(Build.VERSION.SDK_INT<29 && ContextCompat.checkSelfPermission(this@MainActivity,Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);return@Button}
@@ -120,7 +126,8 @@ class MainActivity:ComponentActivity(){
          BatchStateRepository.update(BatchUiState(message="Failed — tap Error Log", rendered=0, total=b.clips.size, errors=trace, exportPath=null, isRunning=false))
         }
        },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=!status.isRunning&&input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
-       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))}){Icon(Icons.Default.Cancel,null);Text("Cancel")}
+       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_SKIP))},enabled=status.isRunning&&status.currentClipLabel!=null){Icon(Icons.Default.SkipNext,null);Text("Skip")}
+       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))},enabled=status.isRunning){Icon(Icons.Default.Cancel,null);Text("Cancel")}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
       status.warnings.forEach{Text("⚠ $it",color=Color(0xFFFBBF24),style=MaterialTheme.typography.bodySmall)}
