@@ -12,16 +12,16 @@ internal data class GalleryViewIntentSpec(
     val grantReadPermission: Boolean
 )
 
-internal fun galleryViewIntentSpec(uri: Uri): GalleryViewIntentSpec =
+internal fun galleryViewIntentSpec(uriString: String): GalleryViewIntentSpec =
     GalleryViewIntentSpec(
         action = Intent.ACTION_VIEW,
         mimeType = "video/mp4",
-        uri = uri.toString(),
+        uri = uriString,
         grantReadPermission = true
     )
 
 internal fun createGalleryViewIntent(uri: Uri): Intent =
-    galleryViewIntentSpec(uri).let { spec ->
+    galleryViewIntentSpec(uri.toString()).let { spec ->
         Intent(spec.action).apply {
             setDataAndType(Uri.parse(spec.uri), spec.mimeType)
             if (spec.grantReadPermission) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
