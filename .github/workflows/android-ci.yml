@@ -20,13 +20,16 @@ jobs:
        test -x "$SDKMANAGER"
        "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
    - uses: gradle/actions/setup-gradle@v4
-   - name: Install pinned PNG generator dependency
-     run: python3 -m pip install --disable-pip-version-check Pillow==11.1.0
+   - name: Install PNG generator dependency
+     run: |
+       sudo apt-get update
+       sudo apt-get install -y python3-pil
+       echo "SPLIX_PYTHON=/usr/bin/python3" >> "$GITHUB_ENV"
    - name: Verify source artwork and generate launcher PNGs
      run: |
        test -s branding/splix_logo_source.webp
-       python3 scripts/generate_splix_launcher_icons.py branding/splix_logo_source.webp /tmp/splix-launcher-res
-       python3 - <<'PY'
+       /usr/bin/python3 scripts/generate_splix_launcher_icons.py branding/splix_logo_source.webp /tmp/splix-launcher-res
+       /usr/bin/python3 - <<'PY'
        from pathlib import Path
        from PIL import Image
        root = Path("/tmp/splix-launcher-res")
