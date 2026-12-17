@@ -35,7 +35,8 @@ data class BatchUiState(
     val exportedClips: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
     val skippedSummary: String? = null,
-    val isRunning: Boolean = false
+    val isRunning: Boolean = false,
+    val currentClipLabel: String? = null
 )
 
 object BatchStateRepository {
@@ -136,10 +137,19 @@ internal fun summarizeDownloadFailure(logs: String): String {
 }
 
 
+private class SkipCurrentClipException : CancellationException("Current clip skipped by user")
+
 class BatchPipeline(private val context: Context) {
     @Volatile private var cancelled = false
     @Volatile private var activeDownloadProcessId: String? = null
     @Volatile private var activeFfmpegSessionId: Long? = null
+    @Volatile private var skipRequested = false
+    fun skipCurrentClip(): Boolean {
+        if (activeFfmpegSessionId == null) return false
+        skipRequested = true
+        activeFfmpegSessionId?.let { FFmpegKit.cancel(it) }
+        return true
+    }
     fun cancel() {
         cancelled = true
         activeDownloadProcessId?.let { YoutubeDL.destroyProcessById(it) }
@@ -148,10 +158,12 @@ class BatchPipeline(private val context: Context) {
 
     suspend fun run(batch: ParsedBatch) = withContext(Dispatchers.IO) {
         cancelled = false
+        skipRequested = false
         val root = File(context.cacheDir, "batches/${UUID.randomUUID()}").apply { mkdirs() }
         val sources = File(root, "sources").apply { mkdirs() }
         val renders = File(root, "renders").apply { mkdirs() }
         val rendered = mutableListOf<File>()
+        val exportedUris = mutableListOf<String>()
         var activeLog = TailLog()
         BatchStateRepository.update(BatchUiState("Starting service...", 0, batch.clips.size, isRunning = true))
         try {
@@ -222,49 +234,57 @@ class BatchPipeline(private val context: Context) {
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(warnings = warnings))
             }
             require(validation.accepted.isNotEmpty()) { skippedSummary ?: "No clips remain after timestamp and source-duration validation." }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            var skippedDuringRender = 0
             validation.accepted.forEachIndexed { index, clip ->
                 ensureNotCancelled()
                 val output = File(renders, "clip_${index + 1}.mp4")
-                BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Rendering ${index + 1}/${validation.accepted.size}…", rendered = rendered.size, total = validation.accepted.size, isRunning = true))
-                activeLog.add("Stage: rendering clip ${index + 1}/${batch.clips.size}.")
+                val label = "Line ${clip.lineNumber}"
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                    message = "Rendering clip ${index + 1}/${validation.accepted.size}…",
+                    rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, isRunning = true
+                ))
+                activeLog.add("Stage: rendering clip ${index + 1}/${validation.accepted.size} (input line ${clip.lineNumber}).")
                 try {
-                    kotlinx.coroutines.withTimeout(10 * 60 * 1000L) { renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog) }
+                    kotlinx.coroutines.withTimeout(10 * 60 * 1000L) {
+                        renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog)
+                    }
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     rendered += output
-                    BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Rendered ${rendered.size} / ${validation.accepted.size}", rendered = rendered.size, total = validation.accepted.size, isRunning = true))
+                    val clipName = "Smart_Clip_${stamp}_${rendered.size.toString().padStart(2, '0')}.mp4"
+                    BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                        message = "Saving completed clip ${rendered.size}/${validation.accepted.size}…",
+                        rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, isRunning = true
+                    ))
+                    val uri = BatchExporter.publishClip(context, output, clipName) { activeLog.add(it) }
+                    exportedUris += uri
+                    BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                        message = "Saved ${exportedUris.size}/${validation.accepted.size} clips",
+                        rendered = rendered.size, total = validation.accepted.size, exportedClips = exportedUris.toList(),
+                        currentClipLabel = label, isRunning = true
+                    ))
+                } catch (e: SkipCurrentClipException) {
+                    output.delete()
+                    skippedDuringRender++
+                    val note = "Skipped input line ${clip.lineNumber} at user request; completed MP4s were preserved."
+                    activeLog.add(note)
+                    val current = BatchStateRepository.state.value
+                    BatchStateRepository.update(current.copy(
+                        message = "Skipped clip ${index + 1}/${validation.accepted.size} · ${exportedUris.size} saved",
+                        rendered = rendered.size, total = validation.accepted.size, exportedClips = exportedUris.toList(),
+                        errors = (current.errors + note).takeLast(120), currentClipLabel = label, isRunning = true
+                    ))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    activeLog.add(e.message)
-                    throw IllegalStateException("Render failed for input line ${clip.lineNumber}: ${e.message}", e)
+                    output.delete()
+                    activeLog.add("Render/export failed for input line ${clip.lineNumber}: ${e.message}")
+                    throw IllegalStateException("Clip failed on input line ${clip.lineNumber}; ${exportedUris.size} earlier MP4 clip(s) remain saved. ${e.message}", e)
                 }
             }
 
-            require(rendered.isNotEmpty()) { "No clips rendered" }
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val exportedUris = mutableListOf<String>()
-            rendered.forEachIndexed { index, clipFile ->
-                ensureNotCancelled()
-                val clipName = "Smart_Clip_${stamp}_${(index + 1).toString().padStart(2, '0')}.mp4"
-                BatchStateRepository.update(BatchStateRepository.state.value.copy(
-                    message = "Exporting MP4 ${index + 1}/${rendered.size}…",
-                    rendered = rendered.size, total = batch.clips.size, isRunning = true
-                ))
-                try {
-                    val uri = BatchExporter.publishClip(context, clipFile, clipName) { activeLog.add(it) }
-                    exportedUris += uri
-                    BatchStateRepository.update(BatchStateRepository.state.value.copy(exportedClips = exportedUris.toList()))
-                } catch (exportError: Exception) {
-                    activeLog.add("MP4 export failed for clip ${index + 1}/${rendered.size}: ${exportError.message}")
-                    exportErrorLog(exportError).forEach { activeLog.add(it) }
-                    BatchStateRepository.update(BatchUiState(
-                        "Rendered ${rendered.size} / ${batch.clips.size} — MP4 export failed; tap Error Log",
-                        rendered.size, batch.clips.size, exportedClips = exportedUris.toList(),
-                        errors = activeLog.snapshot(), isRunning = false
-                    ))
-                    throw IllegalStateException("Rendered ${rendered.size} / ${batch.clips.size}, but MP4 export failed for clip ${index + 1}: ${exportError.message}", exportError)
-                }
-            }
+            require(exportedUris.isNotEmpty()) { "No clips were rendered and exported." }
+            if (skippedDuringRender > 0) activeLog.add("User skipped ${skippedDuringRender} clip(s) during rendering; ${exportedUris.size} completed clip(s) preserved.")
             val zip = File(root, "Smart_Batch_$stamp.zip")
             BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Creating ZIP backup…", isRunning = true))
             activeLog.add("Stage: creating ZIP backup after individual MP4s were published and verified.")
@@ -283,7 +303,7 @@ class BatchPipeline(private val context: Context) {
                 throw IllegalStateException("MP4 clips were saved, but ZIP backup export failed: ${exportError.message}", exportError)
             }
             BatchStateRepository.update(BatchUiState(
-                "Rendered ${rendered.size} / ${validation.accepted.size} — MP4 exports verified",
+                "Saved ${exportedUris.size} / ${validation.accepted.size} clips — MP4 exports verified",
                 rendered.size, validation.accepted.size, exportPath = path,
                 exportedClips = exportedUris.toList(), warnings = warnings, skippedSummary = skippedSummary, isRunning = false
             ))
@@ -294,20 +314,23 @@ class BatchPipeline(private val context: Context) {
                 "Failed — operation timed out; tap Error Log",
                 rendered.size,
                 batch.clips.size,
-                errors = activeLog.snapshot(),
-                isRunning = false
+                errors = (BatchStateRepository.state.value.errors + activeLog.snapshot()).takeLast(120),
+                exportedClips = exportedUris.toList(), isRunning = false
             ))
             throw IllegalStateException("Batch timed out. Check Error Log for downloader/renderer diagnostics.", e)
         } catch (e: CancellationException) {
-            BatchStateRepository.update(BatchUiState("Batch cancelled", rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
+            val current = BatchStateRepository.state.value
+            BatchStateRepository.update(current.copy(message = "Batch cancelled — ${exportedUris.size} completed clip(s) preserved", rendered = rendered.size, total = batch.clips.size, exportedClips = exportedUris.toList(), errors = (current.errors + activeLog.snapshot() + "Batch cancelled; previously exported MP4 clips were preserved.").takeLast(120), isRunning = false))
             throw e
         } catch (e: Exception) {
             activeLog.add(e.toString())
             activeLog.add(e.stackTraceToString())
             val failureMessage = if (e.message.orEmpty().contains("export failed", ignoreCase = true)) "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log" else "Failed — tap Error Log"
-            BatchStateRepository.update(BatchStateRepository.state.value.copy(
-                message = failureMessage, rendered = rendered.size, total = batch.clips.size,
-                errors = activeLog.snapshot(), isRunning = false
+            val current = BatchStateRepository.state.value
+            BatchStateRepository.update(current.copy(
+                message = if (exportedUris.isNotEmpty()) "Partial success — ${exportedUris.size} clip(s) saved; tap Error Log" else failureMessage,
+                rendered = rendered.size, total = batch.clips.size, exportedClips = exportedUris.toList(),
+                errors = (current.errors + activeLog.snapshot()).takeLast(120), isRunning = false
             ))
             throw e
         } finally {
@@ -562,6 +585,11 @@ class BatchPipeline(private val context: Context) {
                     activeFfmpegSessionId = created.sessionId
                     continuation.invokeOnCancellation { FFmpegKit.cancel(created.sessionId) }
                 }
+                if (skipRequested) {
+                    skipRequested = false
+                    output.delete()
+                    throw SkipCurrentClipException()
+                }
                 completedNormally = true
                 log.add("FFmpeg encoder=$encoder return code: ${session.returnCode}")
                 val sessionLogs = session.allLogsAsString.orEmpty()
@@ -580,6 +608,8 @@ class BatchPipeline(private val context: Context) {
                 completedNormally = false
             }
             error("No compatible video encoder could render this clip. Last failure: ${lastFailure.orEmpty()}")
+        } catch (e: SkipCurrentClipException) {
+            throw e
         } catch (e: Exception) {
             log.add(e.toString())
             log.add(e.stackTraceToString())
