@@ -51,10 +51,42 @@ jobs:
          if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying in 20 seconds"; sleep 20; fi
        done
        exit 1
-   - name: Verify APK and arm64 native libraries
+   - name: Verify APK identity, launcher icons, and ARM64 native libraries
      run: |
        APK=app/build/outputs/apk/debug/app-debug.apk
        test -s "$APK"
+       AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+       "$AAPT" dump badging "$APK" > apk-badging.txt
+       grep -Fq "package: name='com.maxysulke.smartbulkclipper'" apk-badging.txt
+       grep -Fq "application-label:'Splix'" apk-badging.txt
+       if grep -Fq "package: name='com.aistudio.klyro.studiox'" apk-badging.txt; then
+         echo "ERROR: Splix APK has KLYRO applicationId"; exit 1
+       fi
+       python3 - "$APK" <<'PY'
+       import sys, zipfile
+       apk = zipfile.ZipFile(sys.argv[1])
+       required = [
+         "res/mipmap-nodpi-v4/ic_launcher.webp",
+         "res/mipmap-nodpi-v4/ic_launcher_round.webp",
+         "res/drawable-nodpi-v4/ic_launcher_foreground.webp",
+         "res/mipmap-anydpi-v26/ic_launcher.xml",
+         "res/mipmap-anydpi-v26/ic_launcher_round.xml",
+       ]
+       names = set(apk.namelist())
+       for name in required:
+           if name not in names:
+               raise SystemExit("Missing launcher resource: " + name)
+       for name in required[:3]:
+           data = apk.read(name)
+           if not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+               raise SystemExit("Invalid WebP launcher resource: " + name)
+           print("VALID_WEBP", name, len(data))
+       for name in required[3:]:
+           data = apk.read(name)
+           if b"ic_launcher_foreground" not in data or b"ic_launcher_background" not in data:
+               raise SystemExit("Adaptive icon references missing in " + name)
+       print("SPLIX_MANIFEST_AND_LAUNCHER_RESOURCES_VERIFIED")
+       PY
        unzip -Z1 "$APK" > apk-contents.txt
        grep -qx 'lib/arm64-v8a/libpython.so' apk-contents.txt
        grep -qx 'lib/arm64-v8a/libpython.zip.so' apk-contents.txt
