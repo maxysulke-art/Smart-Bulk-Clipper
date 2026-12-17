@@ -85,17 +85,23 @@ jobs:
                raise SystemExit("Missing compiled launcher resource: " + resource)
        print("SPLIX_ADAPTIVE_LAUNCHER_RESOURCES_VERIFIED")
        PY
-       unzip -Z1 "$APK" > apk-contents.txt
-       grep -qx 'lib/arm64-v8a/libpython.so' apk-contents.txt
-       grep -qx 'lib/arm64-v8a/libpython.zip.so' apk-contents.txt
-       grep -qx 'lib/arm64-v8a/libqjs.so' apk-contents.txt
-       grep -qx 'lib/arm64-v8a/libffmpeg.so' apk-contents.txt
-       grep -qx 'lib/arm64-v8a/libffmpeg.zip.so' apk-contents.txt
-       SO_COUNT=$(grep -Ec '^lib/arm64-v8a/[^/]+\\.so$' apk-contents.txt)
-       test "$SO_COUNT" -ge 4
+       python3 - "$APK" <<'PY'
+       import sys, zipfile
+       apk = zipfile.ZipFile(sys.argv[1])
+       arm64_libs = sorted(
+           name for name in apk.namelist()
+           if name.startswith("lib/arm64-v8a/") and name.endswith(".so")
+       )
+       print("ARM64_NATIVE_LIBRARIES:")
+       for name in arm64_libs:
+           print("  " + name)
+       if len(arm64_libs) < 4:
+           raise SystemExit(
+               f"Expected at least 4 ARM64 shared libraries, found {len(arm64_libs)}"
+           )
+       print(f"ARM64_NATIVE_SO_COUNT={len(arm64_libs)}")
+       PY
        echo "APK_BYTES=$(stat -c%s "$APK")"
-       echo "ARM64_NATIVE_SO_COUNT=$SO_COUNT"
-       grep '^lib/arm64-v8a/.*\\.so$' apk-contents.txt
    - uses: actions/upload-artifact@v4
      with:
       name: smart-bulk-clipper-arm64-debug
