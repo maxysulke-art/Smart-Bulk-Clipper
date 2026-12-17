@@ -1,4 +1,7 @@
 package com.maxysulke.smartbulkclipper
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.ClipboardManager
 import android.content.ClipData
 import android.content.Context
@@ -33,6 +36,9 @@ class MainActivity:ComponentActivity(){
   var aspectRatio by remember{mutableStateOf(AspectRatio.ORIGINAL)};var ratioMenuExpanded by remember{mutableStateOf(false)}
   var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
   var localVideoUri by remember{mutableStateOf<Uri?>(null)};var localVideoName by remember{mutableStateOf("")}
+  val legacyStoragePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+   if(!granted) android.widget.Toast.makeText(this@MainActivity,"Storage permission is required to save videos on Android 9 and earlier.",android.widget.Toast.LENGTH_LONG).show()
+  }
   val localVideoPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
    if(uri!=null){try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}
     localVideoUri=uri
@@ -82,6 +88,7 @@ class MainActivity:ComponentActivity(){
       Text("Rendered ${status.rendered} / ${status.total}",color=Color.LightGray)
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
+        if(Build.VERSION.SDK_INT<29 && ContextCompat.checkSelfPermission(this@MainActivity,Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);return@Button}
         val b=try{BatchParser.parse(input,localVideoUri?.toString())}catch(e:Exception){error=e.message.orEmpty();return@Button}
         BatchStateRepository.update(BatchUiState("Starting service...",0,b.clips.size,isRunning=true))
         try {

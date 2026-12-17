@@ -33,7 +33,7 @@ internal fun verifyExportedMedia(expectedBytes: Long, actualBytes: Long): Long {
 }
 
 internal fun exportErrorLog(error: Throwable): List<String> =
-    listOf("ZIP export failed: ${error::class.java.simpleName}: ${error.message.orEmpty()}") +
+    listOf("Media export failed: ${error::class.java.simpleName}: ${error.message.orEmpty()}") +
         error.stackTraceToString().lineSequence().toList()
 
 object BatchExporter {
