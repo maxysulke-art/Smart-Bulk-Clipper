@@ -10,8 +10,10 @@ if not source.is_file():
     raise SystemExit(f"Splix master artwork not found: {source}")
 
 master = Image.open(source).convert("RGB")
-if master.size != (512, 512):
+if master.width != master.height or master.width < 256:
     raise SystemExit(f"Unexpected Splix master dimensions: {master.size}")
+if master.size != (512, 512):
+    master = master.resize((512, 512), Image.Resampling.LANCZOS)
 
 def save_png(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +39,8 @@ for y in range(foreground.height):
     for x in range(foreground.width):
         red, green, blue, _ = pixels[x, y]
         alpha = max(red, green, blue)
+        if alpha <= 8:
+            alpha = 0
         if alpha:
             red = min(255, round(red * 255 / alpha))
             green = min(255, round(green * 255 / alpha))
