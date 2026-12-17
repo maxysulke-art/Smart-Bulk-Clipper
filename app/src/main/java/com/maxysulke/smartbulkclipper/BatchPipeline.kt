@@ -249,12 +249,14 @@ class BatchPipeline(private val context: Context) {
                 ))
                 activeLog.add("Stage: rendering clip ${index + 1}/${validation.accepted.size} (input line ${clip.lineNumber}).")
                 currentClipInProgress = true
+                var renderedSuccessfully = false
                 try {
                     kotlinx.coroutines.withTimeout(10 * 60 * 1000L) {
                         renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog)
                     }
                     currentClipInProgress = false
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
+                    renderedSuccessfully = true
                     rendered += output
                     val clipName = "Smart_Clip_${stamp}_${rendered.size.toString().padStart(2, '0')}.mp4"
                     BatchStateRepository.update(BatchStateRepository.state.value.copy(
@@ -280,9 +282,10 @@ class BatchPipeline(private val context: Context) {
                         errors = (current.errors + note).takeLast(120), currentClipLabel = label, processed = index + 1, isRunning = true
                     ))
                 } catch (e: CancellationException) {
+                    if (renderedSuccessfully) preserveRenderedClip(output, stamp, clip.lineNumber, activeLog) else output.delete()
                     throw e
                 } catch (e: Exception) {
-                    output.delete()
+                    if (renderedSuccessfully) preserveRenderedClip(output, stamp, clip.lineNumber, activeLog) else output.delete()
                     activeLog.add("Render/export failed for input line ${clip.lineNumber}: ${e.message}")
                     throw IllegalStateException("Clip failed on input line ${clip.lineNumber}; ${exportedUris.size} earlier MP4 clip(s) remain saved. ${e.message}", e)
                 } finally {
@@ -343,6 +346,19 @@ class BatchPipeline(private val context: Context) {
             throw e
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    private fun preserveRenderedClip(output: File, stamp: String, lineNumber: Int, log: TailLog) {
+        if (!output.isFile || output.length() <= 0L) return
+        try {
+            val parent = context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES) ?: context.filesDir
+            val destinationDir = File(parent, "SmartBulkPartial/$stamp").apply { mkdirs() }
+            val destination = File(destinationDir, "Smart_Clip_partial_line_$lineNumber.mp4")
+            output.copyTo(destination, overwrite = true)
+            log.add("Rendered clip was not published; preserved local copy at ${destination.absolutePath}")
+        } catch (copyError: Exception) {
+            log.add("Could not preserve rendered clip for input line $lineNumber: ${copyError.message}")
         }
     }
 
