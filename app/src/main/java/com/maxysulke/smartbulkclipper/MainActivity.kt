@@ -407,7 +407,7 @@ private fun FramePreviewDialog(clip: ClipSpec, uri: Uri?, tint: Color, onClose: 
                 Text("Scrub · ${clock(seek.toLong())}", color = muted, fontSize = 11.sp)
                 Slider(seek.coerceIn(0f, duration), { seek = it }, valueRange = 0f..duration.coerceAtLeast(1f))
                 Text("Start · ${clock(start.toLong())}", color = Color.White)
-                Slider(start.coerceIn(0f, (end - 1f).coerceAtLeast(0f)), { start = it; seek = it }, valueRange = 0f..(duration - 1f).coerceAtLeast(0f))
+                Slider(start.coerceIn(0f, (duration - 1f).coerceAtLeast(0f)), { start = it; seek = it }, valueRange = 0f..(duration - 1f).coerceAtLeast(0f))
                 Text("End · ${clock(end.toLong())}", color = Color.White)
                 val low = (start + 1f).coerceAtMost(duration)
                 Slider(end.coerceIn(low, duration.coerceAtLeast(low)), { end = it; seek = it }, valueRange = low..duration.coerceAtLeast(low))
