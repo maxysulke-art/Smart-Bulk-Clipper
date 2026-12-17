@@ -285,7 +285,10 @@ class BatchPipeline(private val context: Context) {
             activeLog.add(e.toString())
             activeLog.add(e.stackTraceToString())
             val failureMessage = if (e.message.orEmpty().contains("export failed", ignoreCase = true)) "Rendered ${rendered.size} / ${batch.clips.size} — export failed; tap Error Log" else "Failed — tap Error Log"
-            BatchStateRepository.update(BatchUiState(failureMessage, rendered.size, batch.clips.size, errors = activeLog.snapshot(), isRunning = false))
+            BatchStateRepository.update(BatchStateRepository.state.value.copy(
+                message = failureMessage, rendered = rendered.size, total = batch.clips.size,
+                errors = activeLog.snapshot(), isRunning = false
+            ))
             throw e
         } finally {
             root.deleteRecursively()
