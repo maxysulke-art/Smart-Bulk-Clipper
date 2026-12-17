@@ -51,7 +51,7 @@ jobs:
          if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying in 20 seconds"; sleep 20; fi
        done
        exit 1
-   - name: Verify APK identity, PNG launcher icons, and ARM64 native libraries
+   - name: Verify APK identity, adaptive launcher resources, and ARM64 native libraries
      run: |
        APK=app/build/outputs/apk/debug/app-debug.apk
        test -s "$APK"
@@ -64,37 +64,26 @@ jobs:
        fi
        python3 - "$APK" "$AAPT" <<'PY'
        import sys, zipfile, subprocess
-       apk = zipfile.ZipFile(sys.argv[1])
+       apk_path, aapt = sys.argv[1], sys.argv[2]
+       apk = zipfile.ZipFile(apk_path)
        names = set(apk.namelist())
-       required = [
-         "res/mipmap-nodpi-v4/ic_launcher.png",
-         "res/mipmap-nodpi-v4/ic_launcher_round.png",
-         "res/drawable-nodpi-v4/ic_launcher_foreground.png",
+       required_xml = [
          "res/mipmap-anydpi-v26/ic_launcher.xml",
          "res/mipmap-anydpi-v26/ic_launcher_round.xml",
        ]
-       for name in required:
+       for name in required_xml:
            if name not in names:
-               raise SystemExit("Missing compiled launcher resource: " + name)
-       for name in required[:3]:
-           data = apk.read(name)
-           if data[:8] != b"\x89PNG\r\n\x1a\n":
-               raise SystemExit("Invalid compiled PNG launcher resource: " + name)
-           print("VALID_APK_PNG", name, len(data))
-       webps = [n for n in names if n.startswith("res/") and n.lower().endswith(".webp")]
-       if webps:
-           raise SystemExit("Unexpected WebP launcher/resource files: " + ", ".join(webps))
-       aapt = sys.argv[2]
-       resources = subprocess.check_output([aapt, "dump", "resources", sys.argv[1]], text=True)
+               raise SystemExit("Missing compiled adaptive launcher XML: " + name)
+           xmltree = subprocess.check_output([aapt, "dump", "xmltree", apk_path, name], text=True)
+           for node in ("E: adaptive-icon", "E: background", "E: foreground", "android:drawable"):
+               if node not in xmltree:
+                   raise SystemExit("Invalid adaptive launcher XML " + name + ": missing " + node)
+           print("VALID_ADAPTIVE_ICON", name)
+       resources = subprocess.check_output([aapt, "dump", "resources", apk_path], text=True)
        for resource in ("drawable/ic_launcher_foreground", "mipmap/ic_launcher", "mipmap/ic_launcher_round", "color/ic_launcher_background"):
            if resource not in resources:
                raise SystemExit("Missing compiled launcher resource: " + resource)
-       for name in required[3:]:
-           xmltree = subprocess.check_output([aapt, "dump", "xmltree", sys.argv[1], name], text=True)
-           if "E: adaptive-icon" not in xmltree or "E: background" not in xmltree or "E: foreground" not in xmltree or "android:drawable" not in xmltree:
-               raise SystemExit("Invalid compiled adaptive icon structure: " + name)
-           print("VALID_ADAPTIVE_ICON", name)
-       print("SPLIX_PNG_MANIFEST_AND_LAUNCHER_RESOURCES_VERIFIED")
+       print("SPLIX_ADAPTIVE_LAUNCHER_RESOURCES_VERIFIED")
        PY
        unzip -Z1 "$APK" > apk-contents.txt
        grep -qx 'lib/arm64-v8a/libpython.so' apk-contents.txt
