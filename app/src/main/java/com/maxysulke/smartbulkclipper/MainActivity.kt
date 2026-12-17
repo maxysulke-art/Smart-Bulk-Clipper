@@ -104,8 +104,8 @@ class MainActivity:ComponentActivity(){
     Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp)){
      Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
       Text(status.message,color=Color.White)
-      LinearProgressIndicator(progress={if(status.total==0)0f else status.rendered.toFloat()/status.total},Modifier.fillMaxWidth(),color=tint)
-      Text("Rendered ${status.rendered} / ${status.total}",color=Color.LightGray)
+      LinearProgressIndicator(progress={if(status.total==0)0f else status.processed.toFloat()/status.total},Modifier.fillMaxWidth(),color=tint)
+      Text("Processed ${status.processed} / ${status.total} · rendered ${status.rendered}",color=Color.LightGray)
       status.currentClipLabel?.let { Text("Current: $it",color=tint,style=MaterialTheme.typography.bodySmall) }
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
        Button(onClick={
