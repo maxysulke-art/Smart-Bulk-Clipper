@@ -208,7 +208,7 @@ class BatchPipeline(private val context: Context) {
             val warnings = analyzeClipBatch(batch.clips).messages
             val validation = validateClipsAgainstDuration(batch.clips, durationByVideoId)
             val skippedSummary = validation.skipped.takeIf { it.isNotEmpty() }?.joinToString(
-                prefix = "Skipped ${it.size} clip(s): ", separator = "; "
+                prefix = "Skipped ${validation.skipped.size} clip(s): ", separator = "; "
             ) { "line ${it.lineNumber} — ${it.reason}" }
             warnings.forEach { activeLog.add("Warning: $it") }
             validation.skipped.forEach { activeLog.add("Skipped line ${it.lineNumber}: ${it.reason}") }
