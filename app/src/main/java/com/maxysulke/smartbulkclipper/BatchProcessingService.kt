@@ -83,7 +83,7 @@ class BatchProcessingService : Service() {
  private fun buildNotification(state:BatchUiState):android.app.Notification {
   val total=state.total.coerceAtLeast(0)
   val completed=state.processed.coerceIn(0,total)
-  val percent=if(total==0) 0 else completed*100/total
+  val percent=state.progressPercent
   val progress=if(total==0) state.message else "${completed}/${total} clips · ${percent}%"
   val detail=state.currentClipLabel?.takeIf{it.isNotBlank()}?.let{"$progress · $it · ${state.message}"}?:"$progress · ${state.message}"
   val flags=PendingIntent.FLAG_UPDATE_CURRENT or if(Build.VERSION.SDK_INT>=23) PendingIntent.FLAG_IMMUTABLE else 0
