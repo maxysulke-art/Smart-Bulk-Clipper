@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,9 @@ class BatchProcessingService : Service() {
  private var notificationJob:Job?=null
  private lateinit var pipeline:BatchPipeline
  private var wakeLock:PowerManager.WakeLock?=null
+ private var lastNotificationAt=0L
+ private var lastNotificationPercent=-1
+ private var lastNotificationMessage=""
 
  override fun onCreate() {
   super.onCreate()
@@ -31,7 +35,15 @@ class BatchProcessingService : Service() {
   getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL_ID,"Batch processing",NotificationManager.IMPORTANCE_LOW))
   notificationJob=serviceScope.launch {
    BatchStateRepository.state.collect { state ->
-    if(state.isRunning) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,buildNotification(state))
+    if(state.isRunning) {
+     val now=SystemClock.elapsedRealtime()
+     if(BatchNotificationThrottle.shouldPost(now,lastNotificationAt,lastNotificationPercent,lastNotificationMessage,state.progressPercent,state.message)) {
+      getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,buildNotification(state))
+      lastNotificationAt=now
+      lastNotificationPercent=state.progressPercent
+      lastNotificationMessage=state.message
+     }
+    }
    }
   }
  }
@@ -90,7 +102,15 @@ class BatchProcessingService : Service() {
   return NotificationCompat.Builder(this,CHANNEL_ID)
    .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Smart Bulk Clipper")
    .setContentText(detail.take(180)).setStyle(NotificationCompat.BigTextStyle().bigText(detail))
-   .setProgress(100,percent,total==0).setOngoing(true)
+   .setProgress(100,percent,total==0)
+   .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+   .setOngoing(true)
+   .setOnlyAlertOnce(true)
+   .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+   .addExtras(android.os.Bundle().apply {
+    putBoolean("android.requestPromotedOngoing",true)
+    putString("android.shortCriticalText","$percent%")
+   })
    .addAction(android.R.drawable.ic_media_pause,"Skip clip",PendingIntent.getService(this,14,Intent(this,BatchProcessingService::class.java).setAction(ACTION_SKIP),flags))
    .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Cancel",PendingIntent.getService(this,13,Intent(this,BatchProcessingService::class.java).setAction(ACTION_CANCEL),flags)).build()
  }
