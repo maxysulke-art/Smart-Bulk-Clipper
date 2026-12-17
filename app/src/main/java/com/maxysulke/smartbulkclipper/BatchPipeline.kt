@@ -253,6 +253,7 @@ class BatchPipeline(private val context: Context) {
                     kotlinx.coroutines.withTimeout(10 * 60 * 1000L) {
                         renderWithWatchdog(sourceMap.getValue(clip.videoId), output, clip.startSeconds, clip.endSeconds - clip.startSeconds, clip.audio, batch.aspectRatio, activeLog)
                     }
+                    currentClipInProgress = false
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     rendered += output
                     val clipName = "Smart_Clip_${stamp}_${rendered.size.toString().padStart(2, '0')}.mp4"
@@ -286,6 +287,7 @@ class BatchPipeline(private val context: Context) {
                     throw IllegalStateException("Clip failed on input line ${clip.lineNumber}; ${exportedUris.size} earlier MP4 clip(s) remain saved. ${e.message}", e)
                 } finally {
                     currentClipInProgress = false
+                    skipRequested = false
                 }
             }
 
