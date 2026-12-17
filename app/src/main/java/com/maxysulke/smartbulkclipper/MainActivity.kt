@@ -77,7 +77,8 @@ class MainActivity:ComponentActivity(){
         try {
          val service=Intent(this@MainActivity,BatchProcessingService::class.java)
           .setAction(BatchProcessingService.ACTION_START)
-          .putExtra(BatchProcessingService.EXTRA_INPUT,input)\n          .putExtra(BatchProcessingService.EXTRA_LOCAL_URI,localVideoUri?.toString())
+          .putExtra(BatchProcessingService.EXTRA_INPUT,input)
+          .putExtra(BatchProcessingService.EXTRA_LOCAL_URI,localVideoUri?.toString())
          ContextCompat.startForegroundService(this@MainActivity,service)
         } catch(e:Exception) {
          val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)

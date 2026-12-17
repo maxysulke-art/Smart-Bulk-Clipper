@@ -9,7 +9,7 @@ class LocalSourceParserTest {
     @Test
     fun parsesMultipleLocalLinesAndKeepsAudioModes() {
         val parsed = BatchParser.parse(
-            "local | 00:12-00:18 | MUTE\\nlocal | 01:02-01:08 | KEEP",
+            "local | 00:12-00:18 | MUTE\nlocal | 01:02-01:08 | KEEP",
             "content://media/external/video/media/42"
         )
         assertEquals(2, parsed.clips.size)
@@ -36,7 +36,7 @@ class LocalSourceParserTest {
     @Test
     fun localAndYoutubeSourcesCanShareOneBatch() {
         val parsed = BatchParser.parse(
-            "local | 00:01-00:03 | MUTE\\nhttps://youtu.be/abcdefghijk 00:04-00:08 KEEP",
+            "local | 00:01-00:03 | MUTE\nhttps://youtu.be/abcdefghijk 00:04-00:08 KEEP",
             "content://media/external/video/media/42"
         )
         assertEquals(listOf("local", "abcdefghijk"), parsed.uniqueVideoIds)

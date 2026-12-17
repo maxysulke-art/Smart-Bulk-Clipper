@@ -53,7 +53,8 @@ class BatchProcessingService : Service() {
                 BatchStateRepository.update(BatchUiState("Starting service...", 0, 0, isRunning = true))
                 batchJob = serviceScope.launch {
                     try {
-                        val localUri = intent?.getStringExtra(EXTRA_LOCAL_URI)\n                        val parsed = BatchParser.parse(input, localUri)
+                        val localUri = intent?.getStringExtra(EXTRA_LOCAL_URI)
+                        val parsed = BatchParser.parse(input, localUri)
                         BatchStateRepository.update(BatchUiState("Starting service...", 0, parsed.clips.size, isRunning = true))
                         pipeline.run(parsed)
                     } catch (e: CancellationException) {
@@ -124,7 +125,8 @@ class BatchProcessingService : Service() {
     companion object {
         const val ACTION_START = "com.maxysulke.smartbulkclipper.action.START"
         const val ACTION_CANCEL = "com.maxysulke.smartbulkclipper.action.CANCEL"
-        const val EXTRA_INPUT = "batch_input"\n        const val EXTRA_LOCAL_URI = "batch_local_video_uri"
+        const val EXTRA_INPUT = "batch_input"
+        const val EXTRA_LOCAL_URI = "batch_local_video_uri"
         private const val CHANNEL_ID = "smart_batch_processing"
         private const val NOTIFICATION_ID = 12
     }
