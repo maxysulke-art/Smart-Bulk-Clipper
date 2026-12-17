@@ -23,7 +23,7 @@ jobs:
    - name: Install PNG generator dependency
      run: |
        sudo apt-get update
-       sudo apt-get install -y python3-pil
+       sudo apt-get install -y python3-pil webp
        echo "SPLIX_PYTHON=/usr/bin/python3" >> "$GITHUB_ENV"
    - name: Verify source artwork and generate launcher PNGs
      run: |
