@@ -62,7 +62,7 @@ jobs:
        if grep -Fq "package: name='com.aistudio.klyro.studiox'" apk-badging.txt; then
          echo "ERROR: Splix APK has KLYRO applicationId"; exit 1
        fi
-       python3 - "$APK" <<'PY'
+       python3 - "$APK" "$AAPT" <<'PY'
        import sys, zipfile
        apk = zipfile.ZipFile(sys.argv[1])
        required = [
@@ -81,10 +81,19 @@ jobs:
            if not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
                raise SystemExit("Invalid WebP launcher resource: " + name)
            print("VALID_WEBP", name, len(data))
+       import subprocess
+       aapt = sys.argv[2]
+       resources = subprocess.check_output([aapt, "dump", "resources", sys.argv[1]], text=True)
+       for resource in ("drawable/ic_launcher_foreground", "color/ic_launcher_background"):
+           if resource not in resources:
+               raise SystemExit("Missing compiled adaptive-icon resource: " + resource)
        for name in required[3:]:
-           data = apk.read(name)
-           if b"ic_launcher_foreground" not in data or b"ic_launcher_background" not in data:
-               raise SystemExit("Adaptive icon references missing in " + name)
+           xmltree = subprocess.check_output([aapt, "dump", "xmltree", sys.argv[1], name], text=True)
+           if "E: adaptive-icon" not in xmltree or "E: background" not in xmltree or "E: foreground" not in xmltree:
+               raise SystemExit("Invalid compiled adaptive icon structure: " + name)
+           if "android:drawable" not in xmltree:
+               raise SystemExit("Adaptive icon layer has no drawable reference: " + name)
+           print("VALID_ADAPTIVE_ICON", name)
        print("SPLIX_MANIFEST_AND_LAUNCHER_RESOURCES_VERIFIED")
        PY
        unzip -Z1 "$APK" > apk-contents.txt
