@@ -12,7 +12,7 @@ internal fun videoFilterFor(aspectRatio: AspectRatio): String? = when (aspectRat
  AspectRatio.LANDSCAPE_16_9 -> "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black"
  AspectRatio.SQUARE_1_1 -> "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2:black"
 }
-data class ParsedBatch(val clips:List<ClipSpec>,val uniqueVideoIds:List<String>,val localVideoUri:String?=null,val aspectRatio: AspectRatio = AspectRatio.ORIGINAL,val preRollSeconds:Int=0,val postRollSeconds:Int=0)
+data class ParsedBatch(val clips:List<ClipSpec>,val uniqueVideoIds:List<String>,val localVideoUri:String?=null,val aspectRatio: AspectRatio = AspectRatio.ORIGINAL,val preRollSeconds:Int=0,val postRollSeconds:Int=0,val sourceName:String="Splix_Batch",val exportMode:ExportMode=ExportMode.INDIVIDUAL,val deleteOriginal:Boolean=false)
 object BatchParser {
  const val LOCAL_SOURCE_KEY = "local"
  private val range=Regex("""(\d{1,2}:\d{2}(?::\d{2})?)[-–](\d{1,2}:\d{2}(?::\d{2})?)""")

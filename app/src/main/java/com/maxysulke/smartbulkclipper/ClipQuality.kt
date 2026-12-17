@@ -1,9 +1,10 @@
 package com.maxysulke.smartbulkclipper
 
-data class ClipBatchWarnings(val duplicateLines: List<Int> = emptyList(), val overlappingPairs: List<Pair<Int, Int>> = emptyList()) {
+data class ClipBatchWarnings(val duplicateLines: List<Int> = emptyList(), val overlappingPairs: List<Pair<Int, Int>> = emptyList(), val invalidTimestampLines: List<Int> = emptyList()) {
     val messages: List<String> get() = buildList {
         if (duplicateLines.isNotEmpty()) add("Duplicate clip lines: ${duplicateLines.joinToString()}. Review repeated ranges.")
         if (overlappingPairs.isNotEmpty()) add("Overlapping clips: " + overlappingPairs.joinToString { "lines ${it.first} & ${it.second}" } + ". These clips share source time.")
+        if (invalidTimestampLines.isNotEmpty()) add("Invalid timestamp order on lines: ${invalidTimestampLines.joinToString()}. End must be after start.")
     }
 }
 data class SkippedClip(val lineNumber: Int, val reason: String)
@@ -24,7 +25,8 @@ internal fun analyzeClipBatch(clips: List<ClipSpec>): ClipBatchWarnings {
                 overlaps += minOf(a.lineNumber, b.lineNumber) to maxOf(a.lineNumber, b.lineNumber)
         }
     }
-    return ClipBatchWarnings(duplicates, overlaps.distinct().sortedWith(compareBy({ it.first }, { it.second })))
+    val invalid = clips.filter { it.endSeconds <= it.startSeconds }.map { it.lineNumber }.distinct().sorted()
+    return ClipBatchWarnings(duplicates, overlaps.distinct().sortedWith(compareBy({ it.first }, { it.second })), invalid)
 }
 internal fun validateClipsAgainstDuration(clips: List<ClipSpec>, durationMillisByVideoId: Map<String, Long>): ClipValidationResult {
     val accepted = mutableListOf<ClipSpec>()

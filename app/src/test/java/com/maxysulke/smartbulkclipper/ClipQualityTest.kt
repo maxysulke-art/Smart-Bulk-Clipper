@@ -7,6 +7,7 @@ class ClipQualityTest {
  @Test fun invalidOrderingAndOutOfRangeAreSkippedButValidClipsContinue(){val r=validateClipsAgainstDuration(listOf(clip(1,10,8),clip(2,5,10),clip(3,29,31)),mapOf("video" to 30000L));assertEquals(listOf(2),r.accepted.map{it.lineNumber});assertEquals(listOf(1,3),r.skipped.map{it.lineNumber})}
  @Test fun endPastDurationIsSkipped(){val r=validateClipsAgainstDuration(listOf(clip(4,10,12)),mapOf("video" to 11500L));assertTrue(r.accepted.isEmpty());assertTrue(r.skipped.single().reason.contains("exceeds"))}
  @Test fun duplicateAndOverlapWarningsAreReported(){val r=analyzeClipBatch(listOf(clip(1,0,10),clip(2,0,10),clip(3,8,14)));assertEquals(listOf(1,2),r.duplicateLines);assertEquals(listOf(1 to 2,1 to 3,2 to 3),r.overlappingPairs);assertTrue(r.messages.any{it.contains("Duplicate")});assertTrue(r.messages.any{it.contains("Overlapping")})}
+ @Test fun invalidTimestampOrderAppearsAsQueueWarning(){val r=analyzeClipBatch(listOf(clip(8,12,10)));assertEquals(listOf(8),r.invalidTimestampLines);assertTrue(r.messages.any{it.contains("Invalid timestamp order")})}
  @Test fun previewUriRejectsBlankAndPreservesContentUri(){assertNull(previewUriOrNull("  "));assertEquals("content://media/external/video/media/42",previewUriOrNull(" content://media/external/video/media/42 "))}
  @Test fun notificationProgressIncludesCountPercentAndCurrentClip() {
   val progress=BatchProgressSnapshot(2,5,"Line 7","Rendering")

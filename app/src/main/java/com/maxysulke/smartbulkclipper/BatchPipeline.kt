@@ -38,7 +38,8 @@ data class BatchUiState(
     val isRunning: Boolean = false,
     val currentClipLabel: String? = null,
     val processed: Int = 0,
-    val clipProgressPercent: Int = 0
+    val clipProgressPercent: Int = 0,
+    val sourceDeleteUri: String? = null
 ) {
     val progressPercent: Int get() = BatchProgressSnapshot(processed, total, currentClipLabel.orEmpty(), message, clipProgressPercent).percent
 }
@@ -244,7 +245,7 @@ class BatchPipeline(private val context: Context) {
             var skippedDuringRender = 0
             validation.accepted.forEachIndexed { index, clip ->
                 ensureNotCancelled()
-                val output = File(renders, "clip_${index + 1}.mp4")
+                val output = File(renders, clipFileName(batch.sourceName, index + 1, clip.startSeconds, clip.endSeconds))
                 val label = "Line ${clip.lineNumber}"
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(
                     message = "Rendering clip ${index + 1}/${validation.accepted.size}…",
@@ -261,13 +262,15 @@ class BatchPipeline(private val context: Context) {
                     require(output.isFile && output.length() > 0L) { "Renderer produced no output for input line ${clip.lineNumber}" }
                     renderedSuccessfully = true
                     rendered += output
-                    val clipName = "Smart_Clip_${stamp}_${rendered.size.toString().padStart(2, '0')}.mp4"
+                    val clipName = output.name
                     BatchStateRepository.update(BatchStateRepository.state.value.copy(
                         message = "Saving completed clip ${rendered.size}/${validation.accepted.size}…",
                         rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index + 1, clipProgressPercent = 0, isRunning = true
                     ))
-                    val uri = BatchExporter.publishClip(context, output, clipName) { activeLog.add(it) }
-                    exportedUris += uri
+                    if (batch.exportMode == ExportMode.INDIVIDUAL) {
+                        val uri = BatchExporter.publishClip(context, output, clipName, batch.sourceName) { activeLog.add(it) }
+                        exportedUris += uri
+                    }
                     BatchStateRepository.update(BatchStateRepository.state.value.copy(
                         message = "Saved ${exportedUris.size}/${validation.accepted.size} clips",
                         rendered = rendered.size, total = validation.accepted.size, exportedClips = exportedUris.toList(),
@@ -297,29 +300,22 @@ class BatchPipeline(private val context: Context) {
                 }
             }
 
-            require(exportedUris.isNotEmpty()) { "No clips were rendered and exported." }
-            if (skippedDuringRender > 0) activeLog.add("User skipped ${skippedDuringRender} clip(s) during rendering; ${exportedUris.size} completed clip(s) preserved.")
-            val zip = File(root, "Smart_Batch_$stamp.zip")
-            BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Creating ZIP backup…", isRunning = true))
-            activeLog.add("Stage: creating ZIP backup after individual MP4s were published and verified.")
-            BatchExporter.createZip(rendered, zip)
-            val path = try {
-                BatchExporter.publish(context, zip, zip.name) { activeLog.add(it) }
-            } catch (exportError: Exception) {
-                activeLog.add("Individual MP4 exports verified; ZIP backup export FAILED.")
-                exportErrorLog(exportError).forEach { activeLog.add(it) }
-                BatchStateRepository.update(BatchUiState(
-                    "MP4 clips saved; ZIP backup failed — tap Error Log",
-                    rendered.size, validation.accepted.size, exportedClips = exportedUris.toList(), processed = validation.accepted.size,
-                    warnings = warnings, skippedSummary = skippedSummary,
-                    errors = activeLog.snapshot(), isRunning = false
-                ))
-                throw IllegalStateException("MP4 clips were saved, but ZIP backup export failed: ${exportError.message}", exportError)
+            require(rendered.isNotEmpty()) { "No clips were rendered." }
+            if (skippedDuringRender > 0) activeLog.add("User skipped ${skippedDuringRender} clip(s) during rendering; ${rendered.size} completed clip(s) preserved.")
+            var archivePath: String? = null
+            if (batch.exportMode == ExportMode.ZIP) {
+                val zip = File(root, "${sanitizeVideoName(batch.sourceName)}_$stamp.zip")
+                BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Creating ZIP archive…", isRunning = true))
+                BatchExporter.createZip(rendered, zip)
+                archivePath = BatchExporter.publish(context, zip, zip.name, batch.sourceName) { activeLog.add(it) }
             }
+            val everyClipVerified = validation.skipped.isEmpty() && skippedDuringRender == 0 && rendered.size == batch.clips.size && (batch.exportMode == ExportMode.ZIP || exportedUris.size == rendered.size)
+            val sourceDeleteUri = if (batch.deleteOriginal && everyClipVerified) batch.localVideoUri else null
             BatchStateRepository.update(BatchUiState(
-                "Saved ${exportedUris.size} / ${validation.accepted.size} clips — MP4 exports verified",
-                rendered.size, validation.accepted.size, exportPath = path,
-                exportedClips = exportedUris.toList(), warnings = warnings, skippedSummary = skippedSummary, processed = validation.accepted.size, isRunning = false
+                if (batch.exportMode == ExportMode.INDIVIDUAL) "Saved ${exportedUris.size} / ${validation.accepted.size} clips — exports verified" else "ZIP archive saved — export verified",
+                rendered.size, validation.accepted.size, exportPath = archivePath,
+                exportedClips = exportedUris.toList(), warnings = warnings, skippedSummary = skippedSummary,
+                processed = validation.accepted.size, isRunning = false, sourceDeleteUri = sourceDeleteUri
             ))
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             activeLog.add("Batch operation timed out: ${e.message}")

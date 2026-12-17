@@ -73,7 +73,7 @@ class BatchProcessingService : Service() {
     batchJob=serviceScope.launch {
      try {
       val localUri=intent?.getStringExtra(EXTRA_LOCAL_URI)
-      val parsed=BatchParser.parse(input,localUri,AspectRatio.fromWire(intent?.getStringExtra(EXTRA_ASPECT_RATIO)),intent?.getIntExtra(EXTRA_PRE_ROLL,0)?:0,intent?.getIntExtra(EXTRA_POST_ROLL,0)?:0)
+      val parsed=BatchParser.parse(input,localUri,AspectRatio.fromWire(intent?.getStringExtra(EXTRA_ASPECT_RATIO)),intent?.getIntExtra(EXTRA_PRE_ROLL,0)?:0,intent?.getIntExtra(EXTRA_POST_ROLL,0)?:0).copy(sourceName=sanitizeVideoName(intent?.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()),exportMode=ExportMode.fromWire(intent?.getStringExtra(EXTRA_EXPORT_MODE)),deleteOriginal=intent?.getBooleanExtra(EXTRA_DELETE_ORIGINAL,false)?:false)
       BatchStateRepository.update(BatchUiState("Preparing "+parsed.clips.size+" clips…",0,parsed.clips.size,isRunning=true))
       pipeline.run(parsed)
      } catch(e:CancellationException) {
@@ -100,7 +100,7 @@ class BatchProcessingService : Service() {
   val detail=state.currentClipLabel?.takeIf{it.isNotBlank()}?.let{"$progress · $it · ${state.message}"}?:"$progress · ${state.message}"
   val flags=PendingIntent.FLAG_UPDATE_CURRENT or if(Build.VERSION.SDK_INT>=23) PendingIntent.FLAG_IMMUTABLE else 0
   return NotificationCompat.Builder(this,CHANNEL_ID)
-   .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Smart Bulk Clipper")
+   .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Splix")
    .setContentText(detail.take(180)).setStyle(NotificationCompat.BigTextStyle().bigText(detail))
    .setProgress(100,percent,total==0)
    .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -127,6 +127,9 @@ class BatchProcessingService : Service() {
   const val EXTRA_ASPECT_RATIO="batch_aspect_ratio"
   const val EXTRA_PRE_ROLL="batch_pre_roll_seconds"
   const val EXTRA_POST_ROLL="batch_post_roll_seconds"
+  const val EXTRA_SOURCE_NAME="batch_source_name"
+  const val EXTRA_EXPORT_MODE="batch_export_mode"
+  const val EXTRA_DELETE_ORIGINAL="batch_delete_original"
   private const val CHANNEL_ID="smart_batch_processing"
   private const val NOTIFICATION_ID=12
  }

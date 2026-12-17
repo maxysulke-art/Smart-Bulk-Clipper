@@ -56,14 +56,14 @@ object BatchExporter {
         }
     }
 
-    fun publish(context: Context, zip: File, name: String, log: (String) -> Unit = {}): String {
+    fun publish(context: Context, zip: File, name: String, folderName: String = "Splix_Batch", log: (String) -> Unit = {}): String {
         require(zip.isFile && zip.length() > 22L) { "ZIP missing or empty before MediaStore publish" }
         val expectedBytes = zip.length()
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
             if (Build.VERSION.SDK_INT >= 29) {
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/KLYRO_Exports/Smartly clipped/")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Splix Exports/Smartly clipped/${sanitizeVideoName(folderName)}/")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         }
@@ -109,7 +109,7 @@ object BatchExporter {
                 }
             }
             log("Export verified: $actualBytes bytes; MediaStore _size=${querySize ?: "unavailable"}.")
-            return "Download/KLYRO_Exports/Smartly clipped/$name"
+            return "Download/Splix Exports/Smartly clipped/${sanitizeVideoName(folderName)}/$name"
         } catch (e: Exception) {
             log("Export verification/publish exception for $uri: $e")
             log(e.stackTraceToString())
@@ -124,14 +124,14 @@ object BatchExporter {
         }
     }
 
-    fun publishClip(context: Context, clip: File, name: String, log: (String) -> Unit = {}): String {
+    fun publishClip(context: Context, clip: File, name: String, folderName: String = "Splix_Batch", log: (String) -> Unit = {}): String {
         require(clip.isFile && clip.length() > 0L) { "Rendered MP4 missing or empty before export: ${clip.absolutePath}" }
         val expectedBytes = clip.length()
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
             if (Build.VERSION.SDK_INT >= 29) {
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Smart Bulk Clipper/")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Splix Exports/Smartly clipped/${sanitizeVideoName(folderName)}/")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         }

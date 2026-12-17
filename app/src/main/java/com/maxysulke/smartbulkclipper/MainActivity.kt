@@ -1,178 +1,435 @@
 package com.maxysulke.smartbulkclipper
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import android.content.ClipboardManager
+
+import android.app.RecoverableSecurityException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.provider.OpenableColumns
-import android.widget.VideoView
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.runtime.DisposableEffect
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-private val accents=listOf(Color(0xFFE5C158),Color(0xFF38BDF8),Color(0xFF10B981),Color(0xFFF43F5E),Color(0xFFA855F7))
-class MainActivity:ComponentActivity(){
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{Screen()}}
- @Composable private fun Screen(){
-  var input by remember{mutableStateOf("")};var accent by remember{mutableIntStateOf(0)};var preview by remember{mutableStateOf<ParsedBatch?>(null)}
-  var aspectRatio by remember{mutableStateOf(AspectRatio.ORIGINAL)};var ratioMenuExpanded by remember{mutableStateOf(false)}
-  var preRoll by remember{mutableIntStateOf(0)};var postRoll by remember{mutableIntStateOf(0)}
-  var playingUri by remember{mutableStateOf<String?>(null)}
-  var error by remember{mutableStateOf("")};var showLog by remember{mutableStateOf(false)}
-  var localVideoUri by remember{mutableStateOf<Uri?>(null)};var localVideoName by remember{mutableStateOf("")}
-  val legacyStoragePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-   if(!granted) android.widget.Toast.makeText(this@MainActivity,"Storage permission is required to save videos on Android 9 and earlier.",android.widget.Toast.LENGTH_LONG).show()
-  }
-  val localVideoPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-   if(uri!=null){try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}
-    localVideoUri=uri
-    localVideoName=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{c->if(c.moveToFirst())c.getString(0)else null}?:uri.lastPathSegment?.substringAfterLast('/')?:"Selected video"
-    error=""
-   }
-  }
-  val status by BatchStateRepository.state.collectAsState();val tint=accents[accent]
-  DisposableEffect(status.isRunning) {
-   if(status.isRunning) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-   else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-   onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-  }
-  MaterialTheme(colorScheme=darkColorScheme(primary=tint,background=Color(0xFF090B10),surface=Color(0xFF141824))){
-   Column(Modifier.fillMaxSize().statusBarsPadding().background(Color(0xFF090B10)).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("SMART BULK",style=MaterialTheme.typography.headlineSmall,color=Color.White);Text("CLIPPER / CREATOR TOOLS",color=tint,style=MaterialTheme.typography.labelSmall)};Icon(Icons.Default.Movie,contentDescription=null,modifier=Modifier.size(34.dp),tint=tint)}
-    Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth().border(1.dp,Color.White.copy(alpha=.12f),RoundedCornerShape(24.dp))){
-     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-      Text("BATCH PASTE",color=Color.White);Text("One clip per line · timestamps · audio mode",color=Color.LightGray,style=MaterialTheme.typography.bodySmall)
-      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-       Column { Text("EXPORT ASPECT RATIO",color=Color.White,style=MaterialTheme.typography.labelMedium);Text("Original keeps source framing",color=Color.LightGray,style=MaterialTheme.typography.labelSmall) }
-       Box {
-        OutlinedButton(onClick={ratioMenuExpanded=true},shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=tint)){Text(aspectRatio.label);Icon(Icons.Default.ExpandMore,null)}
-        DropdownMenu(expanded=ratioMenuExpanded,onDismissRequest={ratioMenuExpanded=false}){
-         AspectRatio.values().forEach { ratio -> DropdownMenuItem(text={Text(ratio.label)},onClick={aspectRatio=ratio;ratioMenuExpanded=false}) }
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+private val accents = listOf(Color(0xFFE5C158), Color(0xFF38BDF8), Color(0xFF10B981), Color(0xFFF43F5E), Color(0xFFA855F7))
+private val black = Color(0xFF000000)
+private val surface = Color(0xFF08090C)
+private val hairline = Color(0xFF292B31)
+private val muted = Color(0xFF9699A3)
+private enum class Page { CLIP, QUEUE, SETTINGS }
+
+class MainActivity : ComponentActivity() {
+    private var incomingShare by mutableStateOf<Intent?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        incomingShare = intent
+        setContent { SplixRoot() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingShare = intent
+    }
+
+    @Composable
+    private fun SplixRoot() {
+        var page by remember { mutableStateOf(Page.CLIP) }
+        var queue by remember { mutableStateOf("") }
+        var sourceUri by remember { mutableStateOf<Uri?>(null) }
+        var sourceLabel by remember { mutableStateOf("") }
+        var sourceName by remember { mutableStateOf("") }
+        var accentIndex by remember { mutableIntStateOf(4) }
+        var settings by remember { mutableStateOf(SplixSettingsStore.read(this@MainActivity)) }
+        var message by remember { mutableStateOf("") }
+        var showLog by remember { mutableStateOf(false) }
+        var previewClip by remember { mutableStateOf<ClipSpec?>(null) }
+        var askDelete by remember { mutableStateOf(false) }
+        val status by BatchStateRepository.state.collectAsState()
+        val tint = accents[accentIndex]
+        val parsed = remember(queue, sourceUri, settings) {
+            runCatching { BatchParser.parse(queue, sourceUri?.toString(), settings.aspectRatio, settings.preRollSeconds, settings.postRollSeconds) }
         }
-       }
-      }
-      Text("TRIM BUFFER · PRE-ROLL / POST-ROLL",color=Color.White,style=MaterialTheme.typography.labelMedium)
-      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-       Column(Modifier.weight(1f)){Text("Pre-roll",color=Color.LightGray,style=MaterialTheme.typography.labelSmall);Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){(0..2).forEach{v->FilterChip(selected=preRoll==v,onClick={preRoll=v},label={Text("+${v}s")})}}}
-       Column(Modifier.weight(1f)){Text("Post-roll",color=Color.LightGray,style=MaterialTheme.typography.labelSmall);Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){(0..2).forEach{v->FilterChip(selected=postRoll==v,onClick={postRoll=v},label={Text("+${v}s")})}}}
-      }
-      OutlinedTextField(input,{input=it},Modifier.fillMaxWidth().heightIn(min=145.dp),placeholder={Text("https://youtu.be/VIDEO_ID 00:12-00:18 MUTE\nhttps://youtube.com/shorts/VIDEO_ID 01:02-01:08 KEEP\nlocal | 00:12-00:18 | MUTE\nlocal | 01:02-01:08 | KEEP")},minLines=5,colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=tint,unfocusedBorderColor=Color.Gray))
-      OutlinedButton(onClick={localVideoPicker.launch(arrayOf("video/*"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=tint),border=androidx.compose.foundation.BorderStroke(1.dp,tint.copy(alpha=.55f))){Icon(Icons.Default.VideoLibrary,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Pick Local Video")}
-      if(localVideoName.isNotBlank())Text("Selected: $localVideoName",color=tint,style=MaterialTheme.typography.bodySmall,maxLines=1)
-      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-       Button(onClick={val cm=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;input=cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp),colors=ButtonDefaults.buttonColors(containerColor=tint)){Icon(Icons.Default.ContentPaste,null,modifier=Modifier.size(16.dp));Text("Paste",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(onClick={input="";preview=null;error="";localVideoUri=null;localVideoName=""},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Delete,null,modifier=Modifier.size(16.dp));Text("Clear",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(onClick={try{preview=BatchParser.parse(input,localVideoUri?.toString(),aspectRatio,preRoll,postRoll);error=""}catch(e:Exception){error=e.message.orEmpty()}},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)){Icon(Icons.Default.Visibility,null,modifier=Modifier.size(16.dp));Text("Preview",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-      }
-     }
-    }
-    Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp)){
-     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-      Text("ACCENT THEME",color=Color.White)
-      Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){accents.forEachIndexed{i,c->Box(Modifier.size(30.dp).background(c,RoundedCornerShape(50)).clickable{accent=i}.then(if(i==accent)Modifier.border(2.dp,Color.White,RoundedCornerShape(50))else Modifier))}}
-      Text("OBSIDIAN · FROSTED GLASS · 1080 × 1920",color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
-     }
-    }
-    preview?.let{parsed->
-     Text("Preview: ${parsed.uniqueVideoIds.size} unique videos · ${parsed.clips.size} clips",color=tint)
-     analyzeClipBatch(parsed.clips).messages.forEach{Text("⚠ $it",color=Color(0xFFFBBF24),style=MaterialTheme.typography.bodySmall)}
-    }
-    if(error.isNotBlank())Text(error,color=Color(0xFFF87171))
-    Card(colors=CardDefaults.cardColors(containerColor=Color(0xB3141824)),shape=RoundedCornerShape(24.dp)){
-     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
-      Text(status.message,color=Color.White)
-      LinearProgressIndicator(progress={status.progressPercent/100f},Modifier.fillMaxWidth(),color=tint)
-      Text("Processed ${status.processed} / ${status.total} · rendered ${status.rendered}",color=Color.LightGray)
-      status.currentClipLabel?.let { Text("Current: $it",color=tint,style=MaterialTheme.typography.bodySmall) }
-      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-       Button(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=10.dp),onClick={
-        if(Build.VERSION.SDK_INT<29 && ContextCompat.checkSelfPermission(this@MainActivity,Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);return@Button}
-        val b=try{BatchParser.parse(input,localVideoUri?.toString(),aspectRatio,preRoll,postRoll)}catch(e:Exception){error=e.message.orEmpty();return@Button}
-        BatchStateRepository.update(BatchUiState("Starting service...",0,b.clips.size,isRunning=true))
-        try {
-         val service=Intent(this@MainActivity,BatchProcessingService::class.java)
-          .setAction(BatchProcessingService.ACTION_START)
-          .putExtra(BatchProcessingService.EXTRA_INPUT,input)
-          .putExtra(BatchProcessingService.EXTRA_LOCAL_URI,localVideoUri?.toString())
-          .putExtra(BatchProcessingService.EXTRA_ASPECT_RATIO,aspectRatio.name)
-          .putExtra(BatchProcessingService.EXTRA_PRE_ROLL,preRoll)
-          .putExtra(BatchProcessingService.EXTRA_POST_ROLL,postRoll)
-         ContextCompat.startForegroundService(this@MainActivity,service)
-        } catch(e:Exception) {
-         val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
-         BatchStateRepository.update(BatchUiState(message="Failed — tap Error Log", rendered=0, total=b.clips.size, errors=trace, exportPath=null, isRunning=false))
+        val clips = parsed.getOrNull()?.clips.orEmpty()
+        var localDurationMillis by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(sourceUri) {
+            localDurationMillis = withContext(Dispatchers.IO) {
+                val uri = sourceUri ?: return@withContext 0L
+                val retriever = MediaMetadataRetriever()
+                try { retriever.setDataSource(this@MainActivity, uri); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L }
+                catch (_: Exception) { 0L } finally { retriever.release() }
+            }
         }
-       },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=!status.isRunning&&input.isNotBlank()){Icon(Icons.Default.PlayArrow,null,modifier=Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("Start",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=10.dp),onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_SKIP))},enabled=status.isRunning&&status.currentClipLabel!=null){Icon(Icons.Default.SkipNext,null,modifier=Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("Skip",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-       OutlinedButton(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=10.dp),onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))},enabled=status.isRunning){Icon(Icons.Default.Cancel,null,modifier=Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("Cancel",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
-      }
-      OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
-      status.warnings.forEach{Text("⚠ $it",color=Color(0xFFFBBF24),style=MaterialTheme.typography.bodySmall)}
-      status.skippedSummary?.let{Text(it,color=Color(0xFFFCA5A5),style=MaterialTheme.typography.bodySmall)}
-      status.exportedClips.forEachIndexed { index, uri ->
-       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-        Text("MP4 clip ${index+1} saved",color=tint,style=MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-         OutlinedButton(onClick={playingUri=previewUriOrNull(uri)},shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)){Icon(Icons.Default.PlayCircle,null);Text("Preview")}
-         OutlinedButton(onClick={if(!openClipInGallery(this@MainActivity,uri)) android.widget.Toast.makeText(this@MainActivity,"No gallery or video app can open this clip.",android.widget.Toast.LENGTH_LONG).show()},shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)){Icon(Icons.Default.VideoLibrary,null);Text("Gallery")}
+        val warnings = analyzeClipBatch(clips).messages
+        val estimate = estimateOutputMegabytes(clips, settings.aspectRatio)
+
+        fun saveSettings(value: SplixSettings) {
+            settings = value
+            SplixSettingsStore.write(this@MainActivity, value)
         }
-       }
-      }
-      status.exportPath?.let{path->Text("ZIP backup: $path",color=Color.LightGray,style=MaterialTheme.typography.bodySmall);Button(onClick={val send=Intent(Intent.ACTION_SEND).apply{type="application/zip";putExtra(Intent.EXTRA_TEXT,path)};startActivity(Intent.createChooser(send,"Share ZIP"))}){Icon(Icons.Default.Share,null);Text("Share ZIP")}}
-     }
+
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                sourceUri = uri
+                sourceLabel = displayName(uri)
+                if (sourceName.isBlank()) sourceName = sourceLabel.substringBeforeLast('.', sourceLabel)
+            }
+        }
+        val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            val old = BatchStateRepository.state.value
+            BatchStateRepository.update(old.copy(
+                message = if (result.resultCode == RESULT_OK) "Original deleted after verified export" else "Export verified; original kept",
+                sourceDeleteUri = null
+            ))
+        }
+
+        LaunchedEffect(incomingShare) {
+            val share = incomingShare ?: return@LaunchedEffect
+            if (share.action == Intent.ACTION_SEND) {
+                val uri = if (Build.VERSION.SDK_INT >= 33) share.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    else share.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (uri != null && (share.type?.startsWith("video/") == true || share.type == null)) {
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    sourceUri = uri
+                    sourceLabel = displayName(uri)
+                    if (sourceName.isBlank()) sourceName = sourceLabel.substringBeforeLast('.', sourceLabel)
+                    page = Page.CLIP
+                }
+                val text = share.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+                if (text.isNotBlank()) {
+                    queue = listOf(queue.trim(), text).filter { it.isNotBlank() }.joinToString("\n")
+                    page = Page.QUEUE
+                }
+            }
+            incomingShare = null
+        }
+        LaunchedEffect(status.sourceDeleteUri) {
+            if (!status.sourceDeleteUri.isNullOrBlank() && !status.isRunning) askDelete = true
+        }
+        DisposableEffect(status.isRunning, settings.keepScreenAwake) {
+            if (status.isRunning && settings.keepScreenAwake) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        }
+
+        MaterialTheme(colorScheme = darkColorScheme(primary = tint, background = black, surface = surface)) {
+            Scaffold(
+                containerColor = black,
+                bottomBar = {
+                    NavigationBar(containerColor = black) {
+                        listOf(Page.CLIP to Icons.Default.ContentCut, Page.QUEUE to Icons.Default.Queue, Page.SETTINGS to Icons.Default.Tune).forEach { item ->
+                            NavigationBarItem(
+                                selected = page == item.first, onClick = { page = item.first },
+                                icon = { Icon(item.second, null) }, label = { Text(item.first.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                                colors = NavigationBarItemDefaults.colors(selectedIconColor = tint, selectedTextColor = tint, indicatorColor = surface, unselectedIconColor = muted, unselectedTextColor = muted)
+                            )
+                        }
+                    }
+                }
+            ) { inset ->
+                Column(Modifier.fillMaxSize().padding(inset).background(black).statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("SPLIX", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+                            Text(page.name, color = tint, fontSize = 10.sp, letterSpacing = 2.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            accents.forEachIndexed { index, color -> Box(Modifier.size(10.dp).background(color, RoundedCornerShape(50)).clickable { accentIndex = index }) }
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    when (page) {
+                        Page.CLIP -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Text("LOCAL SOURCE", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            OutlinedButton(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(54.dp), border = androidx.compose.foundation.BorderStroke(1.dp, hairline), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
+                                Icon(Icons.Default.VideoFile, null, tint = tint)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (sourceLabel.isBlank()) "Choose video" else "Change video", maxLines = 1)
+                            }
+                            Text(sourceLabel.ifBlank { "No source selected" }, color = if (sourceLabel.isBlank()) muted else Color.White, fontSize = 13.sp, maxLines = 2)
+                            HorizontalDivider(color = hairline)
+                            Text("SMART FILE NAME", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            OutlinedTextField(
+                                value = sourceName, onValueChange = { sourceName = it }, modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("Name every exported clip") }, singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = tint, unfocusedBorderColor = hairline, focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (status.isRunning || status.message != "Ready") {
+                                Text(status.message, color = Color.White, fontSize = 13.sp)
+                                LinearProgressIndicator(progress = { status.progressPercent / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp), color = tint, trackColor = hairline)
+                                Text("${status.processed}/${status.total} processed · ${status.rendered} rendered", color = muted, fontSize = 11.sp)
+                                status.currentClipLabel?.let { Text(it, color = tint, fontSize = 11.sp) }
+                                if (status.errors.isNotEmpty()) TextButton(onClick = { showLog = true }) { Text("View batch log") }
+                                status.exportPath?.let { Text("Saved: $it", color = tint, fontSize = 10.sp) }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("ESTIMATED OUTPUT", color = muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    Text(if (clips.isEmpty()) "— MB" else String.format(Locale.US, "~ %.1f MB", estimate), color = Color.White, fontSize = 16.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        val batch = parsed.getOrNull()
+                                        if (batch == null) message = parsed.exceptionOrNull()?.message.orEmpty()
+                                        else {
+                                            message = ""
+                                            val service = Intent(this@MainActivity, BatchProcessingService::class.java)
+                                                .setAction(BatchProcessingService.ACTION_START)
+                                                .putExtra(BatchProcessingService.EXTRA_INPUT, queue)
+                                                .putExtra(BatchProcessingService.EXTRA_LOCAL_URI, sourceUri?.toString())
+                                                .putExtra(BatchProcessingService.EXTRA_ASPECT_RATIO, settings.aspectRatio.name)
+                                                .putExtra(BatchProcessingService.EXTRA_PRE_ROLL, settings.preRollSeconds)
+                                                .putExtra(BatchProcessingService.EXTRA_POST_ROLL, settings.postRollSeconds)
+                                                .putExtra(BatchProcessingService.EXTRA_SOURCE_NAME, sanitizeVideoName(sourceName))
+                                                .putExtra(BatchProcessingService.EXTRA_EXPORT_MODE, settings.exportMode.name)
+                                                .putExtra(BatchProcessingService.EXTRA_DELETE_ORIGINAL, settings.deleteOriginalAfterExport)
+                                            BatchStateRepository.update(BatchUiState("Starting batch…", 0, batch.clips.size, isRunning = true))
+                                            try { ContextCompat.startForegroundService(this@MainActivity, service) }
+                                            catch (failure: Exception) {
+                                                message = failure.stackTraceToString()
+                                                BatchStateRepository.update(BatchUiState("Could not start batch", total = batch.clips.size, errors = message.lines().takeLast(80)))
+                                            }
+                                        }
+                                    },
+                                    enabled = parsed.isSuccess && clips.isNotEmpty() && !status.isRunning,
+                                    modifier = Modifier.weight(1.2f).height(52.dp),
+                                    shape = RoundedCornerShape(13.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = black)
+                                ) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(4.dp)); Text("Start Batch", maxLines = 1) }
+                            }
+                            if (message.isNotBlank()) Text(message, color = Color(0xFFF87171), fontSize = 11.sp)
+                            TextButton(onClick = { page = Page.QUEUE }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                                Text("Review ${clips.size} queued clips", color = tint)
+                                Icon(Icons.Default.ArrowForward, null, tint = tint)
+                            }
+                        }
+                        Page.QUEUE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("CLIP QUEUE", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            OutlinedTextField(
+                                value = queue, onValueChange = { queue = it }, modifier = Modifier.fillMaxWidth().weight(1f),
+                                placeholder = { Text("local | 00:12-00:18 | MUTE\nlocal | 01:02-01:08 | KEEP") },
+                                minLines = 5,
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = tint, unfocusedBorderColor = hairline, focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    queue = cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+                                }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.ContentPaste, null); Text("Paste") }
+                                OutlinedButton(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.VideoFile, null); Text("Pick source") }
+                            }
+                            parsed.exceptionOrNull()?.message?.let { Text(it, color = Color(0xFFF87171), fontSize = 11.sp) }
+                            warnings.forEach { Text("! $it", color = Color(0xFFFBBF24), fontSize = 11.sp) }
+                            if (localDurationMillis > 0L) {
+                                val localClips = clips.filter { it.videoId == BatchParser.LOCAL_SOURCE_KEY }
+                                validateClipsAgainstDuration(localClips, mapOf(BatchParser.LOCAL_SOURCE_KEY to localDurationMillis)).skipped.forEach {
+                                    Text("! Line ${it.lineNumber}: ${it.reason}", color = Color(0xFFFBBF24), fontSize = 11.sp)
+                                }
+                            }
+                            status.warnings.forEach { Text("! $it", color = Color(0xFFFBBF24), fontSize = 11.sp) }
+                            status.skippedSummary?.let { Text(it, color = Color(0xFFF87171), fontSize = 11.sp) }
+                            Text("${clips.size} clips · tap a row to preview and adjust", color = tint, fontSize = 12.sp)
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(clips, key = { it.lineNumber }) { clip ->
+                                    Row(
+                                        Modifier.fillMaxWidth().border(1.dp, hairline, RoundedCornerShape(10.dp)).clickable { previewClip = clip }.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Line ${clip.lineNumber} · ${clock(clip.startSeconds)}–${clock(clip.endSeconds)}", color = Color.White, fontSize = 13.sp)
+                                            Text("${clip.audio.name} · ${clip.endSeconds - clip.startSeconds}s", color = muted, fontSize = 11.sp)
+                                        }
+                                        Icon(Icons.Default.ChevronRight, null, tint = tint)
+                                    }
+                                }
+                            }
+                        }
+                        Page.SETTINGS -> Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("EXPORT MODE", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            ExportMode.entries.forEach { mode ->
+                                Row(Modifier.fillMaxWidth().border(1.dp, if (settings.exportMode == mode) tint else hairline, RoundedCornerShape(12.dp)).clickable { saveSettings(settings.copy(exportMode = mode)) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(settings.exportMode == mode, onClick = { saveSettings(settings.copy(exportMode = mode)) }, colors = RadioButtonDefaults.colors(selectedColor = tint))
+                                    Text(mode.label, color = Color.White, fontSize = 13.sp)
+                                }
+                            }
+                            HorizontalDivider(color = hairline)
+                            SettingSwitch("Auto-delete original", "Ask only after all exports are verified", settings.deleteOriginalAfterExport, tint) { saveSettings(settings.copy(deleteOriginalAfterExport = it)) }
+                            HorizontalDivider(color = hairline)
+                            Text("ASPECT RATIO", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            AspectRatio.values().forEach { ratio ->
+                                Row(Modifier.fillMaxWidth().clickable { saveSettings(settings.copy(aspectRatio = ratio)) }, verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(settings.aspectRatio == ratio, onClick = { saveSettings(settings.copy(aspectRatio = ratio)) }, colors = RadioButtonDefaults.colors(selectedColor = tint))
+                                    Text(ratio.label, color = Color.White, fontSize = 13.sp)
+                                }
+                            }
+                            HorizontalDivider(color = hairline)
+                            Text("PRE-ROLL", color = muted, fontSize = 10.sp)
+                            BufferOptions(settings.preRollSeconds, tint) { saveSettings(settings.copy(preRollSeconds = it)) }
+                            Text("POST-ROLL", color = muted, fontSize = 10.sp)
+                            BufferOptions(settings.postRollSeconds, tint) { saveSettings(settings.copy(postRollSeconds = it)) }
+                            HorizontalDivider(color = hairline)
+                            SettingSwitch("Keep screen awake", "Only while a batch is running", settings.keepScreenAwake, tint) { saveSettings(settings.copy(keepScreenAwake = it)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        previewClip?.let { clip ->
+            FramePreviewDialog(clip, sourceUri, tint, onClose = { previewClip = null }) { start, end ->
+                queue = updateQueueRange(queue, clip.lineNumber, start, end)
+                previewClip = null
+            }
+        }
+        if (showLog) AlertDialog(
+            onDismissRequest = { showLog = false }, title = { Text("Batch log") },
+            text = { Text((status.errors + message.lines()).filter { it.isNotBlank() }.takeLast(100).joinToString("\n").ifBlank { status.message }) },
+            confirmButton = { TextButton(onClick = { showLog = false }) { Text("Close") } },
+            dismissButton = { TextButton(onClick = {
+                val text = (status.errors + message.lines()).joinToString("\n")
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Splix log", text))
+            }) { Text("Copy") } }
+        )
+        if (askDelete) AlertDialog(
+            onDismissRequest = { askDelete = false; BatchStateRepository.update(status.copy(sourceDeleteUri = null, message = "Export verified; original kept")) },
+            title = { Text("Delete original video?") },
+            text = { Text("All clips have been exported and verified. Delete the selected source video? This cannot be undone.") },
+            confirmButton = { TextButton(onClick = {
+                askDelete = false
+                val uri = status.sourceDeleteUri?.let(Uri::parse) ?: return@TextButton
+                try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        val request = MediaStore.createDeleteRequest(contentResolver, listOf(uri))
+                        deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                    } else {
+                        contentResolver.delete(uri, null, null)
+                        BatchStateRepository.update(status.copy(sourceDeleteUri = null, message = "Original video deleted"))
+                    }
+                } catch (recoverable: RecoverableSecurityException) {
+                    if (Build.VERSION.SDK_INT >= 29) deleteLauncher.launch(IntentSenderRequest.Builder(recoverable.userAction.actionIntent.intentSender).build())
+                    else BatchStateRepository.update(status.copy(sourceDeleteUri = null, message = "Export verified; original kept"))
+                } catch (failure: Exception) {
+                    BatchStateRepository.update(status.copy(sourceDeleteUri = null, message = "Export verified; original kept", errors = (status.errors + failure.stackTraceToString().lines()).takeLast(120)))
+                }
+            }) { Text("Delete original") } },
+            dismissButton = { TextButton(onClick = { askDelete = false; BatchStateRepository.update(status.copy(sourceDeleteUri = null, message = "Export verified; original kept")) }) { Text("Keep original") } }
+        )
     }
-   }
-   playingUri?.let{uri->
-    AlertDialog(onDismissRequest={playingUri=null},confirmButton={TextButton(onClick={playingUri=null}){Text("Close")}},title={Text("Clip Preview")},text={
-     val videoView=remember(uri){VideoView(this@MainActivity)}
-     var prepared by remember(uri){mutableStateOf(false)}
-     DisposableEffect(videoView){
-      val observer=LifecycleEventObserver{_,event->
-       when(event){Lifecycle.Event.ON_PAUSE->videoView.pause();Lifecycle.Event.ON_RESUME->{if(prepared)videoView.start()};else->Unit}
-      }
-      this@MainActivity.lifecycle.addObserver(observer)
-      onDispose{this@MainActivity.lifecycle.removeObserver(observer);videoView.stopPlayback()}
-     }
-     AndroidView(factory={videoView},modifier=Modifier.fillMaxWidth().height(230.dp),update={view->
-      if(view.tag!=uri){view.tag=uri;view.setVideoURI(Uri.parse(uri));view.setOnPreparedListener{player->prepared=true;player.isLooping=true;if(this@MainActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))view.start()}}
-     })
-    })
-   }
-   if(showLog)AlertDialog(
-    onDismissRequest={showLog=false},
-    confirmButton={Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     TextButton(onClick={
-      val logText=(status.errors+error).joinToString("\n").ifBlank{status.message}
-      (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Smart Bulk Clipper error log",logText))
-     }){Text("Copy Log")}
-     TextButton(onClick={showLog=false}){Text("Close")}
-    }},
-    title={Text("Batch Error Log")},
-    text={Text((status.errors+error).joinToString("\n").ifBlank{status.message})}
-   )
-  }
- }
+
+    private fun displayName(uri: Uri): String =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0).orEmpty() else ""
+        }.orEmpty().ifBlank { uri.lastPathSegment?.substringAfterLast('/') ?: "Selected video" }
+}
+
+@Composable
+private fun SettingSwitch(title: String, detail: String, checked: Boolean, tint: Color, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 13.sp)
+            Text(detail, color = muted, fontSize = 10.sp)
+        }
+        Switch(checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = tint))
+    }
+}
+
+@Composable
+private fun BufferOptions(value: Int, tint: Color, onChange: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (0..2).forEach { n ->
+            FilterChip(selected = value == n, onClick = { onChange(n) }, label = { Text("+${n}s") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint, selectedLabelColor = black, labelColor = Color.White))
+        }
+    }
+}
+
+@Composable
+private fun FramePreviewDialog(clip: ClipSpec, uri: Uri?, tint: Color, onClose: () -> Unit, onApply: (Long, Long) -> Unit) {
+    val context = LocalContext.current
+    var start by remember(clip.lineNumber) { mutableFloatStateOf(clip.startSeconds.toFloat()) }
+    var end by remember(clip.lineNumber) { mutableFloatStateOf(clip.endSeconds.toFloat()) }
+    var seek by remember(clip.lineNumber) { mutableFloatStateOf(clip.startSeconds.toFloat()) }
+    var duration by remember(clip.lineNumber) { mutableFloatStateOf(maxOf(clip.endSeconds.toFloat(), 1f)) }
+    var frame by remember(clip.lineNumber) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri, seek) {
+        val source = uri ?: return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, source)
+                val millis = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                Pair(millis, retriever.getFrameAtTime((seek * 1_000_000L).toLong(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC))
+            } catch (_: Exception) { Pair(0L, null) } finally { retriever.release() }
+        }
+        if (result.first > 0L) duration = (result.first / 1000L).toFloat()
+        frame = result.second
+    }
+    AlertDialog(
+        onDismissRequest = onClose, title = { Text("Line ${clip.lineNumber} frame preview") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (frame != null) Image(frame!!.asImageBitmap(), null, Modifier.fillMaxWidth().height(170.dp))
+                else Box(Modifier.fillMaxWidth().height(120.dp).background(surface), contentAlignment = Alignment.Center) { Text("Local source frame unavailable", color = muted) }
+                Text("Scrub · ${clock(seek.toLong())}", color = muted, fontSize = 11.sp)
+                Slider(seek.coerceIn(0f, duration), { seek = it }, valueRange = 0f..duration.coerceAtLeast(1f))
+                Text("Start · ${clock(start.toLong())}", color = Color.White)
+                Slider(start.coerceIn(0f, (end - 1f).coerceAtLeast(0f)), { start = it; seek = it }, valueRange = 0f..(duration - 1f).coerceAtLeast(0f))
+                Text("End · ${clock(end.toLong())}", color = Color.White)
+                val low = (start + 1f).coerceAtMost(duration)
+                Slider(end.coerceIn(low, duration.coerceAtLeast(low)), { end = it; seek = it }, valueRange = low..duration.coerceAtLeast(low))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(start.toLong().coerceAtLeast(0), end.toLong().coerceAtLeast(start.toLong() + 1)) }) { Text("Apply range", color = tint) } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
+    )
+}
+
+private fun clock(seconds: Long): String {
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    return if (h > 0) String.format(Locale.US, "%02d:%02d:%02d", h, m, s) else String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+private fun updateQueueRange(text: String, lineNumber: Int, start: Long, end: Long): String {
+    val lines = text.lines().toMutableList()
+    val index = lineNumber - 1
+    if (index !in lines.indices) return text
+    val range = Regex("(\\d{1,2}:\\d{2}(?::\\d{2})?)[-–](\\d{1,2}:\\d{2}(?::\\d{2})?)")
+    lines[index] = range.replaceFirst(lines[index], "${clock(start)}-${clock(end)}")
+    return lines.joinToString("\n")
 }
