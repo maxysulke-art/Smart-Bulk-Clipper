@@ -107,8 +107,8 @@ class MainActivity:ComponentActivity(){
       LinearProgressIndicator(progress={status.progressPercent/100f},Modifier.fillMaxWidth(),color=tint)
       Text("Processed ${status.processed} / ${status.total} · rendered ${status.rendered}",color=Color.LightGray)
       status.currentClipLabel?.let { Text("Current: $it",color=tint,style=MaterialTheme.typography.bodySmall) }
-      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-       Button(onClick={
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+       Button(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=10.dp),onClick={
         if(Build.VERSION.SDK_INT<29 && ContextCompat.checkSelfPermission(this@MainActivity,Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);return@Button}
         val b=try{BatchParser.parse(input,localVideoUri?.toString(),aspectRatio,preRoll,postRoll)}catch(e:Exception){error=e.message.orEmpty();return@Button}
         BatchStateRepository.update(BatchUiState("Starting service...",0,b.clips.size,isRunning=true))
@@ -125,9 +125,9 @@ class MainActivity:ComponentActivity(){
          val trace=e.stackTraceToString().lineSequence().toList().takeLast(30)
          BatchStateRepository.update(BatchUiState(message="Failed — tap Error Log", rendered=0, total=b.clips.size, errors=trace, exportPath=null, isRunning=false))
         }
-       },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=!status.isRunning&&input.isNotBlank()){Icon(Icons.Default.PlayArrow,null);Text("Start Batch")}
-       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_SKIP))},enabled=status.isRunning&&status.currentClipLabel!=null){Icon(Icons.Default.SkipNext,null);Text("Skip")}
-       OutlinedButton(onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))},enabled=status.isRunning){Icon(Icons.Default.Cancel,null);Text("Cancel")}
+       },colors=ButtonDefaults.buttonColors(containerColor=tint),enabled=!status.isRunning&&input.isNotBlank()){Icon(Icons.Default.PlayArrow,null,modifier=Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("Start",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=10.dp),onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_SKIP))},enabled=status.isRunning&&status.currentClipLabel!=null){Icon(Icons.Default.SkipNext,null,modifier=Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("Skip",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
+       OutlinedButton(modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=10.dp),onClick={startService(Intent(this@MainActivity,BatchProcessingService::class.java).setAction(BatchProcessingService.ACTION_CANCEL))},enabled=status.isRunning){Icon(Icons.Default.Cancel,null,modifier=Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("Cancel",maxLines=1,softWrap=false,style=MaterialTheme.typography.labelMedium)}
       }
       OutlinedButton(onClick={showLog=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.ReceiptLong,null);Text("Error Log")}
       status.warnings.forEach{Text("⚠ $it",color=Color(0xFFFBBF24),style=MaterialTheme.typography.bodySmall)}
