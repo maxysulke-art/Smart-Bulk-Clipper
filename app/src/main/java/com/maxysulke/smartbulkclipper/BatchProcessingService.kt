@@ -107,10 +107,6 @@ class BatchProcessingService : Service() {
    .setOngoing(true)
    .setOnlyAlertOnce(true)
    .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-   .addExtras(android.os.Bundle().apply {
-    putBoolean("android.requestPromotedOngoing",true)
-    putString("android.shortCriticalText","$percent%")
-   })
    .addAction(android.R.drawable.ic_media_pause,"Skip clip",PendingIntent.getService(this,14,Intent(this,BatchProcessingService::class.java).setAction(ACTION_SKIP),flags))
    .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Cancel",PendingIntent.getService(this,13,Intent(this,BatchProcessingService::class.java).setAction(ACTION_CANCEL),flags)).build()
  }
