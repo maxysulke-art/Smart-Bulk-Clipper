@@ -4,7 +4,7 @@ import java.util.Locale
 
 internal fun sanitizeVideoName(value: String, fallback: String = "Splix_Batch"): String {
     val cleaned = value.trim()
-        .replace(Regex("""[\\/:*?"<>|\\u0000-\\u001F]"""), "_")
+        .replace(Regex("""[\\\\/:*?"<>|\u0000-\u001F]"""), "_")
         .replace(Regex("\\s+"), "_")
         .replace(Regex("_+"), "_")
         .trim('_', '.', ' ')
