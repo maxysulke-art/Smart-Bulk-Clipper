@@ -37,8 +37,11 @@ data class BatchUiState(
     val skippedSummary: String? = null,
     val isRunning: Boolean = false,
     val currentClipLabel: String? = null,
-    val processed: Int = 0
-)
+    val processed: Int = 0,
+    val clipProgressPercent: Int = 0
+) {
+    val progressPercent: Int get() = if (total <= 0) 0 else ((processed.coerceIn(0, total) * 100 + clipProgressPercent.coerceIn(0, 99)) / total).coerceIn(0, 100)
+}
 
 object BatchStateRepository {
     private val mutableState = kotlinx.coroutines.flow.MutableStateFlow(BatchUiState())
@@ -245,7 +248,7 @@ class BatchPipeline(private val context: Context) {
                 val label = "Line ${clip.lineNumber}"
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(
                     message = "Rendering clip ${index + 1}/${validation.accepted.size}…",
-                    rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index, isRunning = true
+                    rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index, clipProgressPercent = 0, isRunning = true
                 ))
                 activeLog.add("Stage: rendering clip ${index + 1}/${validation.accepted.size} (input line ${clip.lineNumber}).")
                 currentClipInProgress = true
@@ -261,7 +264,7 @@ class BatchPipeline(private val context: Context) {
                     val clipName = "Smart_Clip_${stamp}_${rendered.size.toString().padStart(2, '0')}.mp4"
                     BatchStateRepository.update(BatchStateRepository.state.value.copy(
                         message = "Saving completed clip ${rendered.size}/${validation.accepted.size}…",
-                        rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index + 1, isRunning = true
+                        rendered = rendered.size, total = validation.accepted.size, currentClipLabel = label, processed = index + 1, clipProgressPercent = 0, isRunning = true
                     ))
                     val uri = BatchExporter.publishClip(context, output, clipName) { activeLog.add(it) }
                     exportedUris += uri
@@ -279,7 +282,7 @@ class BatchPipeline(private val context: Context) {
                     BatchStateRepository.update(current.copy(
                         message = "Skipped clip ${index + 1}/${validation.accepted.size} · ${exportedUris.size} saved",
                         rendered = rendered.size, total = validation.accepted.size, exportedClips = exportedUris.toList(),
-                        errors = (current.errors + note).takeLast(120), currentClipLabel = label, processed = index + 1, isRunning = true
+                        errors = (current.errors + note).takeLast(120), currentClipLabel = label, processed = index + 1, clipProgressPercent = 0, isRunning = true
                     ))
                 } catch (e: CancellationException) {
                     if (renderedSuccessfully) preserveRenderedClip(output, stamp, clip.lineNumber, activeLog) else output.delete()
@@ -608,6 +611,8 @@ class BatchPipeline(private val context: Context) {
                         },
                         { stats ->
                             lastActivity.lastProgressTimestampMs = SystemClock.elapsedRealtime()
+                            val clipPercent = if (duration <= 0L) 0 else ((stats.time * 100L) / (duration * 1000L)).toInt().coerceIn(0, 99)
+                            BatchStateRepository.update(BatchStateRepository.state.value.copy(clipProgressPercent = clipPercent))
                             log.add("FFmpeg stats: time=${stats.time}, size=${stats.size}, bitrate=${stats.bitrate}, speed=${stats.speed}")
                         }
                     )
