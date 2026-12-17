@@ -224,7 +224,6 @@ class BatchPipeline(private val context: Context) {
             require(validation.accepted.isNotEmpty()) { skippedSummary ?: "No clips remain after timestamp and source-duration validation." }
             validation.accepted.forEachIndexed { index, clip ->
                 ensureNotCancelled()
-                activeLog = TailLog()
                 val output = File(renders, "clip_${index + 1}.mp4")
                 BatchStateRepository.update(BatchStateRepository.state.value.copy(message = "Rendering ${index + 1}/${validation.accepted.size}…", rendered = rendered.size, total = validation.accepted.size, isRunning = true))
                 activeLog.add("Stage: rendering clip ${index + 1}/${batch.clips.size}.")
@@ -277,7 +276,8 @@ class BatchPipeline(private val context: Context) {
                 exportErrorLog(exportError).forEach { activeLog.add(it) }
                 BatchStateRepository.update(BatchUiState(
                     "MP4 clips saved; ZIP backup failed — tap Error Log",
-                    rendered.size, batch.clips.size, exportedClips = exportedUris.toList(),
+                    rendered.size, validation.accepted.size, exportedClips = exportedUris.toList(),
+                    warnings = warnings, skippedSummary = skippedSummary,
                     errors = activeLog.snapshot(), isRunning = false
                 ))
                 throw IllegalStateException("MP4 clips were saved, but ZIP backup export failed: ${exportError.message}", exportError)
