@@ -19,5 +19,4 @@ dependencies {
  implementation("com.github.android-development-tools.youtubedl-android-maintained:ffmpeg:main-SNAPSHOT")
  implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
  testImplementation("junit:junit:4.13.2")
- testImplementation("org.robolectric:robolectric:4.14.1")
 }
