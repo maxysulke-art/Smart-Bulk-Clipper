@@ -382,7 +382,7 @@ private fun SettingSwitch(title: String, detail: String, checked: Boolean, tint:
 private fun BufferOptions(value: Int, tint: Color, onChange: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (0..2).forEach { n ->
-            FilterChip(selected = value == n, onClick = { onChange(n) }, label = { Text("+${n}s") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint, selectedLabelColor = black, labelColor = Color.White, selectedLeadingIconContentColor = black))
+            FilterChip(selected = value == n, onClick = { onChange(n) }, label = { Text("+${n}s") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint, selectedLabelColor = black, labelColor = Color.White, selectedLeadingIconColor = black))
         }
     }
 }
