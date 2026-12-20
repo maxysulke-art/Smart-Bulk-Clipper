@@ -43,11 +43,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val accents = listOf(Color(0xFFE5C158), Color(0xFF38BDF8), Color(0xFF10B981), Color(0xFFF43F5E), Color(0xFFA855F7))
+private val accents = listOf(Color(0xFFCCFF00), Color(0xFF00E5FF), Color(0xFFA3E635), Color(0xFFFFB020), Color(0xFFFF5D73))
 private val black = Color(0xFF000000)
-private val surface = Color(0xFF08090C)
-private val hairline = Color(0xFF292B31)
-private val muted = Color(0xFF9699A3)
+private val surface = Color(0xFF0D1114)
+private val elevatedSurface = Color(0xFF13181C)
+private val hairline = Color(0xFF1E252B)
+private val muted = Color(0xFF8A949E)
+private val tertiary = Color(0xFF555E67)
+private val selectedSurface = Color(0xFF141A07)
 private enum class Page { CLIP, QUEUE, SETTINGS }
 
 class MainActivity : ComponentActivity() {
@@ -72,7 +75,7 @@ class MainActivity : ComponentActivity() {
         var sourceUri by remember { mutableStateOf<Uri?>(null) }
         var sourceLabel by remember { mutableStateOf("") }
         var sourceName by remember { mutableStateOf("") }
-        var accentIndex by remember { mutableIntStateOf(4) }
+        var accentIndex by remember { mutableIntStateOf(0) }
         var settings by remember { mutableStateOf(SplixSettingsStore.read(this@MainActivity)) }
         var message by remember { mutableStateOf("") }
         var showLog by remember { mutableStateOf(false) }
@@ -146,26 +149,26 @@ class MainActivity : ComponentActivity() {
             onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         }
 
-        MaterialTheme(colorScheme = darkColorScheme(primary = tint, background = black, surface = surface)) {
+        MaterialTheme(colorScheme = darkColorScheme(primary = tint, onPrimary = black, secondary = Color(0xFF00E5FF), background = black, onBackground = Color.White, surface = surface, onSurface = Color.White, surfaceVariant = elevatedSurface, outline = hairline)) {
             Scaffold(
                 containerColor = black,
                 bottomBar = {
-                    NavigationBar(containerColor = black) {
+                    NavigationBar(modifier = Modifier.border(width = 1.dp, color = hairline), containerColor = black, tonalElevation = 0.dp) {
                         listOf(Page.CLIP to Icons.Default.ContentCut, Page.QUEUE to Icons.Default.Queue, Page.SETTINGS to Icons.Default.Tune).forEach { item ->
                             NavigationBarItem(
                                 selected = page == item.first, onClick = { page = item.first },
                                 icon = { Icon(item.second, null) }, label = { Text(item.first.name.lowercase().replaceFirstChar { it.uppercase() }) },
-                                colors = NavigationBarItemDefaults.colors(selectedIconColor = tint, selectedTextColor = tint, indicatorColor = surface, unselectedIconColor = muted, unselectedTextColor = muted)
+                                colors = NavigationBarItemDefaults.colors(selectedIconColor = tint, selectedTextColor = tint, indicatorColor = selectedSurface, unselectedIconColor = muted, unselectedTextColor = muted)
                             )
                         }
                     }
                 }
             ) { inset ->
-                Column(Modifier.fillMaxSize().padding(inset).background(black).statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Column(Modifier.fillMaxSize().padding(inset).background(black).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("SPLIX", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-                            Text(page.name, color = tint, fontSize = 10.sp, letterSpacing = 2.sp)
+                            Text("SPLIX", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text(page.name, color = tint, fontSize = 11.sp, letterSpacing = 2.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             accents.forEachIndexed { index, color -> Box(Modifier.size(10.dp).background(color, RoundedCornerShape(50)).clickable { accentIndex = index }) }
@@ -174,33 +177,39 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(22.dp))
                     when (page) {
                         Page.CLIP -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("LOCAL SOURCE", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
-                            OutlinedButton(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(54.dp), border = androidx.compose.foundation.BorderStroke(1.dp, hairline), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
+                            Text("LOCAL SOURCE", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+                            Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(16.dp)).border(1.dp, hairline, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, hairline), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
                                 Icon(Icons.Default.VideoFile, null, tint = tint)
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (sourceLabel.isBlank()) "Choose video" else "Change video", maxLines = 1)
                             }
                             Text(sourceLabel.ifBlank { "No source selected" }, color = if (sourceLabel.isBlank()) muted else Color.White, fontSize = 13.sp, maxLines = 2)
-                            HorizontalDivider(color = hairline)
-                            Text("SMART FILE NAME", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            }
+                            Text("SMART FILE NAME", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
                             OutlinedTextField(
-                                value = sourceName, onValueChange = { sourceName = it }, modifier = Modifier.fillMaxWidth(),
+                                value = sourceName, onValueChange = { sourceName = it }, modifier = Modifier.fillMaxWidth().background(surface, RoundedCornerShape(14.dp)), shape = RoundedCornerShape(14.dp),
                                 placeholder = { Text("Name every exported clip") }, singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = tint, unfocusedBorderColor = hairline, focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                             )
                             Spacer(Modifier.weight(1f))
                             if (status.isRunning || status.message != "Ready") {
-                                Text(status.message, color = Color.White, fontSize = 13.sp)
-                                LinearProgressIndicator(progress = { status.progressPercent / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp), color = tint, trackColor = hairline)
-                                Text("${status.processed}/${status.total} processed · ${status.rendered} rendered", color = muted, fontSize = 11.sp)
+                                Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(16.dp)).border(1.dp, hairline, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(status.message, modifier = Modifier.weight(1f), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("${status.progressPercent}%", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+                                }
+                                LinearProgressIndicator(progress = { status.progressPercent / 100f }, modifier = Modifier.fillMaxWidth().height(7.dp), color = tint, trackColor = hairline)
+                                Text("${status.processed}/${status.total} processed · ${status.rendered} rendered", color = muted, fontSize = 12.sp, fontFeatureSettings = "tnum")
                                 status.currentClipLabel?.let { Text(it, color = tint, fontSize = 11.sp) }
                                 if (status.errors.isNotEmpty()) TextButton(onClick = { showLog = true }) { Text("View batch log") }
                                 status.exportPath?.let { Text("Saved: $it", color = tint, fontSize = 10.sp) }
+                                }
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("ESTIMATED OUTPUT", color = muted, fontSize = 9.sp, letterSpacing = 1.sp)
-                                    Text(if (clips.isEmpty()) "— MB" else String.format(Locale.US, "~ %.1f MB", estimate), color = Color.White, fontSize = 16.sp)
+                                    Text("ESTIMATED OUTPUT", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+                                    Text(if (clips.isEmpty()) "— MB" else String.format(Locale.US, "~ %.1f MB", estimate), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
                                 }
                                 Button(
                                     onClick = {
@@ -229,7 +238,7 @@ class MainActivity : ComponentActivity() {
                                     enabled = parsed.isSuccess && clips.isNotEmpty() && !status.isRunning,
                                     modifier = Modifier.weight(1.2f).height(52.dp),
                                     shape = RoundedCornerShape(13.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = black)
+                                    colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = black, disabledContainerColor = hairline, disabledContentColor = tertiary)
                                 ) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(4.dp)); Text("Start Batch", maxLines = 1) }
                             }
                             if (message.isNotBlank()) Text(message, color = Color(0xFFF87171), fontSize = 11.sp)
@@ -239,9 +248,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Page.QUEUE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("CLIP QUEUE", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            Text("CLIP QUEUE", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
                             OutlinedTextField(
-                                value = queue, onValueChange = { queue = it }, modifier = Modifier.fillMaxWidth().weight(1f),
+                                value = queue, onValueChange = { queue = it }, modifier = Modifier.fillMaxWidth().weight(1f).background(surface, RoundedCornerShape(16.dp)), shape = RoundedCornerShape(16.dp),
                                 placeholder = { Text("local | 00:12-00:18 | MUTE\nlocal | 01:02-01:08 | KEEP") },
                                 minLines = 5,
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = tint, unfocusedBorderColor = hairline, focusedTextColor = Color.White, unfocusedTextColor = Color.White)
@@ -267,12 +276,13 @@ class MainActivity : ComponentActivity() {
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(clips, key = { it.lineNumber }) { clip ->
                                     Row(
-                                        Modifier.fillMaxWidth().border(1.dp, hairline, RoundedCornerShape(10.dp)).clickable { previewClip = clip }.padding(12.dp),
+                                        Modifier.fillMaxWidth().background(surface, RoundedCornerShape(14.dp)).border(1.dp, hairline, RoundedCornerShape(14.dp)).clickable { previewClip = clip }.padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(Modifier.weight(1f)) {
-                                            Text("Line ${clip.lineNumber} · ${clock(clip.startSeconds)}–${clock(clip.endSeconds)}", color = Color.White, fontSize = 13.sp)
-                                            Text("${clip.audio.name} · ${clip.endSeconds - clip.startSeconds}s", color = muted, fontSize = 11.sp)
+                                            Text("LINE ${clip.lineNumber}", color = tint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                            Text("${clock(clip.startSeconds)} – ${clock(clip.endSeconds)}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+                                            Text("${clip.audio.name} · ${clip.endSeconds - clip.startSeconds}s", color = muted, fontSize = 12.sp)
                                         }
                                         Icon(Icons.Default.ChevronRight, null, tint = tint)
                                     }
@@ -280,7 +290,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Page.SETTINGS -> Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("EXPORT MODE", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            Text("OUTPUT & STORAGE", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
                             ExportMode.entries.forEach { mode ->
                                 Row(Modifier.fillMaxWidth().border(1.dp, if (settings.exportMode == mode) tint else hairline, RoundedCornerShape(12.dp)).clickable { saveSettings(settings.copy(exportMode = mode)) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(settings.exportMode == mode, onClick = { saveSettings(settings.copy(exportMode = mode)) }, colors = RadioButtonDefaults.colors(selectedColor = tint))
@@ -290,7 +300,7 @@ class MainActivity : ComponentActivity() {
                             HorizontalDivider(color = hairline)
                             SettingSwitch("Auto-delete original", "Ask only after all exports are verified", settings.deleteOriginalAfterExport, tint) { saveSettings(settings.copy(deleteOriginalAfterExport = it)) }
                             HorizontalDivider(color = hairline)
-                            Text("ASPECT RATIO", color = muted, fontSize = 10.sp, letterSpacing = 1.8.sp)
+                            Text("APPEARANCE", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
                             AspectRatio.values().forEach { ratio ->
                                 Row(Modifier.fillMaxWidth().clickable { saveSettings(settings.copy(aspectRatio = ratio)) }, verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(settings.aspectRatio == ratio, onClick = { saveSettings(settings.copy(aspectRatio = ratio)) }, colors = RadioButtonDefaults.colors(selectedColor = tint))
@@ -298,9 +308,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             HorizontalDivider(color = hairline)
-                            Text("PRE-ROLL", color = muted, fontSize = 10.sp)
+                            Text("PRE-ROLL", color = muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             BufferOptions(settings.preRollSeconds, tint) { saveSettings(settings.copy(preRollSeconds = it)) }
-                            Text("POST-ROLL", color = muted, fontSize = 10.sp)
+                            Text("POST-ROLL", color = muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             BufferOptions(settings.postRollSeconds, tint) { saveSettings(settings.copy(postRollSeconds = it)) }
                             HorizontalDivider(color = hairline)
                             SettingSwitch("Keep screen awake", "Only while a batch is running", settings.keepScreenAwake, tint) { saveSettings(settings.copy(keepScreenAwake = it)) }
@@ -364,7 +374,7 @@ private fun SettingSwitch(title: String, detail: String, checked: Boolean, tint:
             Text(title, color = Color.White, fontSize = 13.sp)
             Text(detail, color = muted, fontSize = 10.sp)
         }
-        Switch(checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = tint))
+        Switch(checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = tint, checkedThumbColor = black, uncheckedTrackColor = Color(0xFF252C33), uncheckedThumbColor = muted, uncheckedBorderColor = hairline))
     }
 }
 
@@ -372,7 +382,7 @@ private fun SettingSwitch(title: String, detail: String, checked: Boolean, tint:
 private fun BufferOptions(value: Int, tint: Color, onChange: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (0..2).forEach { n ->
-            FilterChip(selected = value == n, onClick = { onChange(n) }, label = { Text("+${n}s") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint, selectedLabelColor = black, labelColor = Color.White))
+            FilterChip(selected = value == n, onClick = { onChange(n) }, label = { Text("+${n}s") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = tint, selectedLabelColor = black, labelColor = Color.White, selectedLeadingIconContentColor = black))
         }
     }
 }
