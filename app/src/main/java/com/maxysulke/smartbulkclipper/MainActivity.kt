@@ -197,10 +197,10 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(16.dp)).border(1.dp, hairline, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(status.message, modifier = Modifier.weight(1f), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("${status.progressPercent}%", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+                                    Text("${status.progressPercent}%", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                                 }
                                 LinearProgressIndicator(progress = { status.progressPercent / 100f }, modifier = Modifier.fillMaxWidth().height(7.dp), color = tint, trackColor = hairline)
-                                Text("${status.processed}/${status.total} processed · ${status.rendered} rendered", color = muted, fontSize = 12.sp, fontFeatureSettings = "tnum")
+                                Text("${status.processed}/${status.total} processed · ${status.rendered} rendered", color = muted, fontSize = 12.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                                 status.currentClipLabel?.let { Text(it, color = tint, fontSize = 11.sp) }
                                 if (status.errors.isNotEmpty()) TextButton(onClick = { showLog = true }) { Text("View batch log") }
                                 status.exportPath?.let { Text("Saved: $it", color = tint, fontSize = 10.sp) }
@@ -209,7 +209,7 @@ class MainActivity : ComponentActivity() {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("ESTIMATED OUTPUT", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
-                                    Text(if (clips.isEmpty()) "— MB" else String.format(Locale.US, "~ %.1f MB", estimate), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+                                    Text(if (clips.isEmpty()) "— MB" else String.format(Locale.US, "~ %.1f MB", estimate), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                                 }
                                 Button(
                                     onClick = {
@@ -281,7 +281,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text("LINE ${clip.lineNumber}", color = tint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                                            Text("${clock(clip.startSeconds)} – ${clock(clip.endSeconds)}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+                                            Text("${clock(clip.startSeconds)} – ${clock(clip.endSeconds)}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                                             Text("${clip.audio.name} · ${clip.endSeconds - clip.startSeconds}s", color = muted, fontSize = 12.sp)
                                         }
                                         Icon(Icons.Default.ChevronRight, null, tint = tint)
